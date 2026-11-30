@@ -201,8 +201,9 @@ def form_of(app: Application) -> list[FormField]:
 
 
 # A form with a picture puzzle (CAPTCHA). JAP never tries to solve or get around one: it fills
-# every field it can, stops before Submit, and I finish on my Mac with `make finish`, which
-# opens the same form filled in, in a visible browser (JAP-11).
+# every field it can, stops before Submit, and I finish on my Mac: Finish now in the job panel
+# asks the JAP helper there to open the same form filled in, in a visible browser (A7, PRD
+# 1.42), and `make finish` does the same from Terminal (JAP-11).
 FINISH = PUZZLE_FOUND
 PUZZLE = {
     "key": "captcha",
@@ -210,7 +211,7 @@ PUZZLE = {
     "blocked": True,
     "finish": True,
     "reason": "The form has a picture puzzle, which JAP never solves. JAP filled in the rest "
-    "and stopped before Submit. Run make finish on your Mac: it opens this form filled in; "
+    "and stopped before Submit. Press Finish now: the form opens filled in on your Mac; "
     "solve the puzzle and press Submit there, and JAP checks the confirmation.",
 }
 
@@ -218,6 +219,57 @@ PUZZLE = {
 def finish_only(pending: list[dict[str, Any]] | None) -> bool:
     """Everything is answered and only the puzzle is left for me (Finish yourself)."""
     return bool(pending) and all(q.get("key") == "captcha" for q in pending or [])
+
+
+# A7: how long a Finish now press waits for the helper on the Mac. A press the Mac did not
+# take in time (asleep, or the helper off) is dropped, so a window never opens hours later.
+FINISH_REQUEST_TTL = timedelta(minutes=15)
+
+
+async def is_finish(session: AsyncSession, app_id: str) -> bool:
+    """Whether the attempt waits at Finish yourself: puzzle (for the puzzle alert, A8)."""
+    app = await _app(session, app_id)
+    return app.status == "needs_input" and finish_only(app.pending_questions)
+
+
+async def request_finish(session: AsyncSession, app_id: str) -> Application:
+    """Finish now (A7): ask the helper on the Mac to open the filled form. Pressing it again
+    asks again, so a window closed by mistake can be opened once more."""
+    app = await _app(session, app_id, lock=True)
+    if app.status != "needs_input" or not finish_only(app.pending_questions):
+        raise Stop(f"application is {app.status}, not waiting for you to finish it")
+    app.finish_requested_at = datetime.now(UTC)
+    app.finish_opened_at = None
+    await session.commit()
+    event(log, "apply.finish_requested", "Finish now pressed", keep=True)
+    return app
+
+
+async def claim_finish(session: AsyncSession) -> list[str]:
+    """The helper on the Mac takes the Finish now presses waiting for it (A7). One UPDATE
+    takes each press, so two helpers never open the same form twice; a press older than
+    FINISH_REQUEST_TTL is dropped instead."""
+    now = datetime.now(UTC)
+    await session.execute(
+        update(Application)
+        .where(
+            Application.finish_requested_at.is_not(None),
+            Application.finish_requested_at < now - FINISH_REQUEST_TTL,
+        )
+        .values(finish_requested_at=None)
+    )
+    rows = await session.scalars(
+        update(Application)
+        .where(
+            Application.finish_requested_at.is_not(None),
+            Application.status == "needs_input",
+        )
+        .values(finish_requested_at=None, finish_opened_at=now)
+        .returning(Application.id)
+    )
+    ids = [str(i) for i in rows]
+    await session.commit()
+    return ids
 
 
 async def save_form(session: AsyncSession, app_id: str, read: FormRead) -> None:
@@ -433,11 +485,13 @@ async def settle(session: AsyncSession, app: Application, pending: list[dict[str
 
 async def to_finish(session: AsyncSession, app: Application) -> None:
     """Finish yourself: puzzle. The attempt waits at Needs input with only the puzzle open,
-    and the listing says Finish yourself, until `make finish` (or I) report it sent."""
+    and the listing says Finish yourself, until the helper on the Mac (or I) report it sent."""
     app.status = "needs_input"
     app.pending_questions = [dict(PUZZLE)]
     app.review_reason = FINISH
     app.submit_started_at = None  # nothing was sent: the puzzle held the form
+    app.finish_requested_at = None
+    app.finish_opened_at = None
     await _listing_status(session, app.listing_id, "manual_apply")
     if app.run_id:
         await bump(session, app.run_id, "finish_yourself")
@@ -446,8 +500,9 @@ async def to_finish(session: AsyncSession, app: Application) -> None:
 
 
 async def finished(session: AsyncSession, app_id: str, screenshot: str | None) -> Application:
-    """I solved the puzzle and pressed Submit myself (`make finish`, or the panel's I sent
-    it button): the job is Applied, with the screenshot `make finish` took when given."""
+    """I solved the puzzle and pressed Submit myself (in the window Finish now or `make
+    finish` opened, or the panel's I sent it button): the job is Applied, with the screenshot
+    of the confirmation when the helper took one."""
     app = await _app(session, app_id, lock=True)
     if app.status != "needs_input" or not finish_only(app.pending_questions):
         raise Stop(f"application is {app.status}, not waiting for you to finish it")
@@ -457,6 +512,7 @@ async def finished(session: AsyncSession, app_id: str, screenshot: str | None) -
     app.pending_questions = None
     app.review_reason = None
     app.error = None
+    app.finish_requested_at = None
     if screenshot:
         app.screenshot_path = screenshot
     await session.execute(

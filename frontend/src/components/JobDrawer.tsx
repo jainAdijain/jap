@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { api, type Application, type CoverLetter, type FormField, type ListingDetail, type Profile, type Salary, type Timeline as TimelineData } from '../api/client'
+import { api, type Application, type CoverLetter, type FinishHelper, type FormField, type ListingDetail, type Profile, type Salary, type Timeline as TimelineData } from '../api/client'
 import { atsLabel, errorText, plural, shortDate, STATUS, when, workModeLabel } from '../format'
 import { useApp } from '../appContext'
 
@@ -298,6 +298,7 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [saveToBank, setSaveToBank] = useState(true)
   const [queued, setQueued] = useState(false)
+  const [helper, setHelper] = useState<FinishHelper | null>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
 
   const load = useCallback(() => api.listing(id).then(setListing, (err) => setError(errorText(err))), [id])
@@ -329,6 +330,24 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
     const t = setTimeout(() => void load(), working ? 2000 : 5000)
     return () => clearTimeout(t)
   }, [listing, app?.status, queued, load])
+  // Finish yourself: puzzle (A7). Whether the JAP helper on the Mac is connected, and, once
+  // Finish now is pressed, the job itself, until the helper opens the form and it is Sent.
+  const puzzle = app?.status === 'needs_input' && app.pending.length > 0 && app.pending.every((q) => q.finish)
+  const finishing = puzzle && Boolean(app?.finish_requested_at || app?.finish_opened_at)
+  useEffect(() => {
+    if (!puzzle) return
+    let stop = false
+    const check = () => void api.finishHelper().then((h) => !stop && setHelper(h), () => !stop && setHelper(null))
+    check()
+    const t = setInterval(() => {
+      check()
+      if (finishing) void load()
+    }, finishing ? 3000 : 10000)
+    return () => {
+      stop = true
+      clearInterval(t)
+    }
+  }, [puzzle, finishing, load])
 
   const act = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true)
@@ -401,12 +420,20 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
       )
     } else if (live?.status === 'needs_input' && live.pending.length > 0 && live.pending.every((q) => q.finish)) {
       // Finish yourself: puzzle (JAP-11). JAP filled the form and stopped before Submit; it
-      // never solves a CAPTCHA. make finish opens the filled form on the Mac.
-      const command = `make finish APP=${live.id} ENV=live`
+      // never solves a CAPTCHA. Finish now asks the JAP helper on the Mac to open the filled
+      // form in a browser window there (A7, PRD 1.42); make finish still does it from Terminal.
+      const asked = Boolean(live.finish_requested_at)
+      const opened = !asked && Boolean(live.finish_opened_at)
+      const off = helper !== null && !helper.connected
       actions = (
         <>
-          <button type="button" className="btn-primary" disabled={busy} onClick={() => void navigator.clipboard?.writeText(command).then(() => toast('Command copied. Run it in Terminal on your Mac.'))}>
-            Copy the finish command
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={busy || asked}
+            onClick={() => void act(() => api.finishNow(live.id), off ? 'Waiting for your Mac. Turn the JAP helper on to open it.' : 'Opening the form on your Mac.')}
+          >
+            {asked ? 'Opening on your Mac…' : opened ? 'Open it again' : 'Finish now'}
           </button>
           <button type="button" disabled={busy} onClick={() => void act(() => api.finished(live.id), 'Marked as sent.')}>
             I sent it
@@ -422,14 +449,28 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
           <div className="note-box warn">
             <b>Finish yourself: puzzle.</b> This form has a picture puzzle (CAPTCHA), which JAP never solves. JAP filled in everything else and stopped before Submit, so nothing has been sent.
           </div>
+          {opened ? (
+            <div className="note-box" role="status">
+              The form is open on your Mac, filled in. Solve the puzzle and press Submit in that window. JAP marks the job Sent when the page confirms it.
+            </div>
+          ) : asked ? (
+            <div className="note-box" role="status">
+              {off
+                ? 'Waiting for your Mac: the JAP helper is not connected. The form opens as soon as it is (within 15 minutes of pressing).'
+                : 'Opening the form on your Mac…'}
+            </div>
+          ) : null}
           <Sec title="Finish it on your Mac">
             <ol className="help">
-              <li>
-                In Terminal, in the JAP folder, run <code>{command}</code>. The form opens in a browser window, filled in with your answers.
-              </li>
+              <li>Press Finish now. The form opens in a browser window on your Mac, filled in with your answers and resume.</li>
               <li>Solve the puzzle and press Submit in that window.</li>
               <li>JAP sees the confirmation, keeps a screenshot and marks the job Sent. If you sent it another way, press I sent it.</li>
             </ol>
+            {off && (
+              <p className="help">
+                The JAP helper on your Mac is not connected, so Finish now will wait for it. If it is off, turn it on once in Terminal, in the JAP folder: <code>make ENV=live finish-helper</code>. It then starts on its own whenever you log in.
+              </p>
+            )}
           </Sec>
           {common}
           <Description listing={listing} />

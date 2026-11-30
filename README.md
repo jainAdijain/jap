@@ -1,6 +1,6 @@
 # JAP: Job Application Pipeline
 
-**Version 0.36.0 (The reader's batch goes in its prompt: one model request a session), 26 Nov 2026.**
+**Version 0.37.0 (Finish now: a puzzle job opens on the Mac from its panel, and an email when one waits), 30 Nov 2026.**
 
 JAP watches the public job boards of the companies you pick (Greenhouse, Lever and Ashby),
 lists the jobs that match your profile, and prepares or submits applications for you to review.
@@ -263,13 +263,30 @@ still empty, a choice showing another answer than JAP's, or a CAPTCHA that has a
 it before Submit with the reason, so nothing half-filled is sent.
 
 **Finish yourself: puzzle.** The job panel says the form has a puzzle and nothing was sent.
-On the Mac, in the JAP folder, run `make finish ENV=live` (or `make finish APP=<id> ENV=live`,
-copied from the panel). It opens the same form in a visible Chromium window, filled in with
-your answers and resume by the same code JAP submits with. Solve the puzzle and press Submit
-there; JAP waits up to 20 minutes for the page to confirm, keeps a screenshot, marks the job
-**Applied** and sends the usual email. If you send it another way, press **I sent it** in the
-panel. The first `make finish` installs Chromium for it (needs `uv`). A puzzle that only shows
-after Submit holds the form, so it counts as not sent and becomes Finish yourself too.
+Press **Finish now** (PRD 1.42, A7): within a few seconds the same form opens in a visible
+Chromium window on the Mac, filled in with your answers and resume by the same code JAP
+submits with, and the Mac shows a notification. Solve the puzzle and press Submit there; the
+helper waits up to 20 minutes for the page to confirm, sends a screenshot back, and JAP marks
+the job **Applied** and sends the usual email. The panel says when the form is opening and
+when it is open (**Open it again** opens it once more). If you send it another way, press
+**I sent it**. A puzzle that only shows after Submit holds the form, so it counts as not
+sent and becomes Finish yourself too.
+
+Finish now works from the phone too: the window opens on the Mac. It needs the **JAP
+helper** on the Mac, a small launchd job that keeps one pipe open to live (over ssh, like the
+AI reader) and opens each job as you press. Turn it on once, in the JAP folder:
+`DOCKER_HOST=ssh://oracle-vm make ENV=live finish-helper` (needs `uv`; the first run installs
+Chromium). It starts again at every login; `make ENV=live finish-helper-status` shows it and
+`finish-helper-off` removes it; `make ENV=live finish-watch` runs it in a terminal instead.
+When it is not connected the panel says so, and a press waits for it at most 15 minutes, so
+a window never opens hours later. The resume and cover letter reach the Mac through that
+pipe and sit in a temporary folder only while the window is open. `make finish [APP=<id>]
+ENV=live` still opens a job's form from Terminal.
+
+**Puzzle alert** (A8). When a job starts waiting on a puzzle, JAP emails you once, through
+the usual mailbox, with a link to its panel; if it still waits a day later
+(`JAP_PUZZLE_REMIND_HOURS`, 24; 0 = no reminder), one reminder follows. No answers, letter or
+resume text are in either.
 
 In Review mode (the default) the job then waits at **Ready for review**:
 every answer is shown, with where it came from, and editable. Nothing is sent until you
@@ -300,7 +317,7 @@ unclear (A3):
 - a question only you can answer, a required choice with no saved answer or a failed cover
   letter still stops at **Needs input**;
 - a form with a picture puzzle stops at **Finish yourself: puzzle**, filled in, for you to
-  finish with `make finish`;
+  finish with **Finish now** in its panel (or `make finish`);
 - a job already waiting in Ready for review keeps waiting: the mode is fixed when a job is
   prepared, so switching takes effect from the next run.
 
@@ -860,7 +877,8 @@ moves to another, and a serverless stack is a possible later move.
 - **What still needs the Mac.** The AI reader and writer are scheduled on the Mac (launchd,
   07:05 and 07:30) and reach live through `DOCKER_HOST` in their jobs;
   `DOCKER_HOST=ssh://oracle-vm make ENV=live agent-schedule` rewrites those jobs and keeps
-  it. `make finish` opens its browser on the Mac and still expects `data-live/` there. The
+  it. The JAP helper (`make ENV=live finish-helper`) runs on the Mac and opens
+  Finish now forms there; the files reach it from live, so it needs no `data-live/`. The
   daily search, backups, the form test and the health watch run inside JAP on the VM and
   need no Mac.
 
@@ -939,6 +957,7 @@ There is no promotion step: live runs whatever the VM's copy of this checkout bu
 | `make backup` / `make restore FILE=...` | Dump to / restore from `data/backups/` (the app also makes one every day) |
 | `make close-unfollowed` | List open postings of companies you no longer follow; `APPLY=1` closes them (back up first) |
 | `make finish [APP=<id>]` | Finish a job with a picture puzzle: opens the filled form in a visible browser on the Mac, you solve and submit, JAP checks the confirmation (JAP-11) |
+| `make ENV=live finish-helper` / `finish-helper-off` / `finish-helper-status` | The JAP helper on the Mac (launchd, from login): Finish now in a job's panel opens its filled form here (A7). `make finish-watch` runs it in the terminal |
 | `make code-mail-check` | Log in to the mailbox over IMAP and count the Greenhouse emails it holds (security codes, PRD A5) |
 | `make qa` | Dedup QA set: place the 106 labelled job pairs and print the accuracy |
 | `make form-check` | Read one live form per ATS now (the weekly form test); nothing is submitted |
@@ -980,6 +999,7 @@ data/               gitignored: resumes, screenshots, cover letters, backups
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.37.0 | 30 Nov 2026 | Finish now and the puzzle alert (PRD 1.42, A7, A8). The panel of a Finish yourself: puzzle job has **Finish now** instead of Copy the finish command: `POST /api/applications/{id}/finish-now` records the press, and the JAP helper on the Mac (`infra/scripts/finish.py --watch`, kept running by launchd through `infra/scripts/finish-helper.sh`; `make finish-helper`, `finish-helper-off`, `finish-helper-status`, `finish-watch`) holds one `python -m pipeline.apply.finish watch` open in the app container, takes each press once, and opens the filled form with a notification. `GET /api/finish-helper` tells the panel whether the helper is connected (a heartbeat file the watch touches); a press not taken in 15 minutes is dropped. `export` now carries the resume and letter themselves, and the confirmation screenshot goes back through the pipe, so finishing works with live on the VM (before, `make finish` expected `data-live/` on the Mac). New `notify-puzzle` function: an email when a job starts waiting on a puzzle and one reminder after `JAP_PUZZLE_REMIND_HOURS` (24). Migration 0018 adds four columns to `application` |
 | 0.36.0 | 26 Nov 2026 | The reader's batch goes in its prompt (PRD 1.41, AH11). New `agent/inline.py`: `prompt` adds `in.json` and every `text/` file it names to the reader's `prompt.md`, `reply` takes the JSON object from the harness's last words into `out.json` (unless the session wrote one). `run.sh` uses both for every reader session and needs `python3` for the reader. Reader prompt 1.2: no tools, the answer as the reply, a placeholder salary is null. Tried on 5 batches Devin had read on 25 and 26 Nov (20 postings, 3 pairs): 5 requests and 87,413 tokens in, not 42 and 768,074; no posting missing, every hash and key right, the 3 pairs decided the same, 159 of 170 fields the same and the other 11 better. `make test-agent`: 112 checks |
 | 0.35.0 | 25 Nov 2026 | A reader run starts only the shards its postings need (PRD 1.40, R3, AH4). `agent/run.sh` starts one shard for each batch of postings to read (`unread` over `JAP_AGENT_BATCH`, rounded up), at least one for the pairs and at most `JAP_AGENT_SHARDS`; the run log says how many, and the run's trace names the shards started. On 25 Nov eight shards split 10 postings into six Devin sessions of 1 to 3 (309,906 tokens in, about 37,000 a session before its postings). `make test-agent`: 109 checks |
 | 0.34.0 | 25 Nov 2026 | A refusal holds only who refused (PRD 1.39, V5). A 429 or 403 from a company's own careers site puts that company on hold (`company_hold`, migration `0017_company_hold`), not the whole ATS; a refusal from the board's own pages (`greenhouse.io`, `lever.co`, `ashbyhq.com`) still holds the ATS. Which one is told by the page's address after redirects (`FormError.host`, `SubmitResult.host`), else the apply link. Pick passes over a company on hold, submit waits for it, the Runs history names it, and a job refused through every wait fails naming the company's site. Also logs JAP-15 (fixed in 0.33.0) |
