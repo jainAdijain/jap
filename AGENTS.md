@@ -136,7 +136,9 @@ still passes locally.
 - **Submit is pressed at most once.** If a retry finds it was pressed with no confirmation, the
   job becomes Failed with "Submit outcome unknown". `JAP_SUBMIT_ENABLED=false` (test) must never
   submit to a real job site.
-- **Auth:** every `/api` route is behind a session except `/api/health` and `/api/auth/*`. New
+- **Auth:** every `/api` route is behind a session except `/api/health`, `/api/auth/*` and
+  `/api/helper/*`, which a computer's JAP helper calls with its own key (`Authorization:
+  Bearer`, `api/helper.py`, PRD 1.43); keep that router to what the helper needs. New
   routers are registered in `main.py` inside the `dependencies=[Depends(current_user)]` loop.
   `/api/inngest` answers only direct calls from inside Docker.
 - **Logs are scrubbed** (`backend/observability/scrub.py`): emails, phone numbers, keys, tokens

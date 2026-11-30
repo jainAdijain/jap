@@ -1,6 +1,6 @@
 # JAP: Job Application Pipeline
 
-**Version 0.37.0 (Finish now: a puzzle job opens on the Mac from its panel, and an email when one waits), 30 Nov 2026.**
+**Version 0.38.0 (Finish now on any computer: Mac, Windows or Linux, added in Settings), 30 Nov 2026.**
 
 JAP watches the public job boards of the companies you pick (Greenhouse, Lever and Ashby),
 lists the jobs that match your profile, and prepares or submits applications for you to review.
@@ -263,25 +263,36 @@ still empty, a choice showing another answer than JAP's, or a CAPTCHA that has a
 it before Submit with the reason, so nothing half-filled is sent.
 
 **Finish yourself: puzzle.** The job panel says the form has a puzzle and nothing was sent.
-Press **Finish now** (PRD 1.42, A7): within a few seconds the same form opens in a visible
-Chromium window on the Mac, filled in with your answers and resume by the same code JAP
-submits with, and the Mac shows a notification. Solve the puzzle and press Submit there; the
-helper waits up to 20 minutes for the page to confirm, sends a screenshot back, and JAP marks
-the job **Applied** and sends the usual email. The panel says when the form is opening and
-when it is open (**Open it again** opens it once more). If you send it another way, press
-**I sent it**. A puzzle that only shows after Submit holds the form, so it counts as not
-sent and becomes Finish yourself too.
+Press **Finish now** (PRD 1.43, A7): within a few seconds the same form opens in a visible
+Chromium window on one of your computers, filled in with your answers and resume by the same
+code JAP submits with, with a notification on macOS and Linux. Solve the puzzle and press
+Submit there; the helper waits up to 20 minutes for the page to confirm, sends a screenshot
+back, and JAP marks the job **Applied** and sends the usual email. The panel names the
+computer while the form is opening and once it is open (**Open it again** opens it once
+more). If you send it another way, press **I sent it**. A puzzle that only shows after Submit
+holds the form, so it counts as not sent and becomes Finish yourself too.
 
-Finish now works from the phone too: the window opens on the Mac. It needs the **JAP
-helper** on the Mac, a small launchd job that keeps one pipe open to live (over ssh, like the
-AI reader) and opens each job as you press. Turn it on once, in the JAP folder:
-`DOCKER_HOST=ssh://oracle-vm make ENV=live finish-helper` (needs `uv`; the first run installs
-Chromium). It starts again at every login; `make ENV=live finish-helper-status` shows it and
-`finish-helper-off` removes it; `make ENV=live finish-watch` runs it in a terminal instead.
-When it is not connected the panel says so, and a press waits for it at most 15 minutes, so
-a window never opens hours later. The resume and cover letter reach the Mac through that
-pipe and sit in a temporary folder only while the window is open. `make finish [APP=<id>]
-ENV=live` still opens a job's form from Terminal.
+Each computer that finishes puzzle jobs, on macOS, Windows or Linux, is added once in
+**Settings, Computers that finish puzzle jobs**. JAP makes it a key, shows it once inside one
+command, and keeps only its SHA-256. In the JAP folder on that computer (`git clone` it if
+there is none; it needs `uv` and git), run that command:
+`uv run --with playwright==1.64.1 --with certifi python infra/scripts/finish.py --setup <JAP address> <key>`
+(on a Mac or Linux, `make finish-helper URL=... KEY=...` does the same). It saves the key in
+the user's settings folder, gets Chromium, starts the **JAP helper** now and at every sign-in
+(a LaunchAgent on macOS, the Startup folder on Windows, `~/.config/autostart` on Linux), and
+opens JAP once in that computer's browser, which marks the browser as being on that computer.
+The helper asks live for work over HTTPS with its key (`/api/helper`), so the computer needs
+no ssh, Docker or copy of live's data; the resume and cover letter come with the form and sit
+in a temporary folder only while the window is open.
+
+Finish now opens the form on the computer you press it on. From a browser that is on none of
+them (the phone, say) it goes to the only connected computer, or the panel asks which one.
+Settings shows which computers are connected; a press waits at most 15 minutes for its
+computer, so a window never opens hours later. **Remove** a computer there and its key stops
+working at once. `make finish-helper-status` and `make finish-helper-off` (or `--status` and
+`--remove`) show and stop the helper on a computer; `make finish-watch` runs it in a terminal.
+`make finish [APP=<id>] ENV=live`, on a machine that reaches the stack's Docker, still opens a
+job's form from Terminal.
 
 **Puzzle alert** (A8). When a job starts waiting on a puzzle, JAP emails you once, through
 the usual mailbox, with a link to its panel; if it still waits a day later
@@ -877,8 +888,8 @@ moves to another, and a serverless stack is a possible later move.
 - **What still needs the Mac.** The AI reader and writer are scheduled on the Mac (launchd,
   07:05 and 07:30) and reach live through `DOCKER_HOST` in their jobs;
   `DOCKER_HOST=ssh://oracle-vm make ENV=live agent-schedule` rewrites those jobs and keeps
-  it. The JAP helper (`make ENV=live finish-helper`) runs on the Mac and opens
-  Finish now forms there; the files reach it from live, so it needs no `data-live/`. The
+  it. The JAP helper that opens Finish now forms runs on whichever computers are added in
+  Settings, the Mac included, and reaches live over HTTPS, not ssh. The
   daily search, backups, the form test and the health watch run inside JAP on the VM and
   need no Mac.
 
@@ -956,8 +967,8 @@ There is no promotion step: live runs whatever the VM's copy of this checkout bu
 | `make test` | ruff, mypy, pytest for app; lint and build for ui |
 | `make backup` / `make restore FILE=...` | Dump to / restore from `data/backups/` (the app also makes one every day) |
 | `make close-unfollowed` | List open postings of companies you no longer follow; `APPLY=1` closes them (back up first) |
-| `make finish [APP=<id>]` | Finish a job with a picture puzzle: opens the filled form in a visible browser on the Mac, you solve and submit, JAP checks the confirmation (JAP-11) |
-| `make ENV=live finish-helper` / `finish-helper-off` / `finish-helper-status` | The JAP helper on the Mac (launchd, from login): Finish now in a job's panel opens its filled form here (A7). `make finish-watch` runs it in the terminal |
+| `make finish [APP=<id>]` | Finish a job with a picture puzzle through Docker: opens the filled form in a visible browser here, you solve and submit, JAP checks the confirmation (JAP-11) |
+| `make finish-helper URL=... KEY=...` / `finish-helper-off` / `finish-helper-status` | The JAP helper on this computer (any OS; the key comes from Settings, Computers that finish puzzle jobs): Finish now opens its filled form here (A7). `make finish-watch` runs it in the terminal |
 | `make code-mail-check` | Log in to the mailbox over IMAP and count the Greenhouse emails it holds (security codes, PRD A5) |
 | `make qa` | Dedup QA set: place the 106 labelled job pairs and print the accuracy |
 | `make form-check` | Read one live form per ATS now (the weekly form test); nothing is submitted |
@@ -999,6 +1010,7 @@ data/               gitignored: resumes, screenshots, cover letters, backups
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.38.0 | 30 Nov 2026 | Finish now on any computer (PRD 1.43, A7). Each computer that finishes puzzle jobs, on macOS, Windows or Linux, is added in Settings, **Computers that finish puzzle jobs** (`GET`/`POST`/`DELETE /api/finish-helpers`): JAP makes it a key (`jap_fh_…`, shown once, only its SHA-256 kept). The helper (`infra/scripts/finish.py --setup URL KEY`, then `--run`, `--status`, `--remove`) calls `/api/helper/me`, `/poll` (a 25 s long poll), `/applications/{id}/form` and `/done` over HTTPS with `Authorization: Bearer`, the only routes besides health and sign-in without a session; a key reads only the jobs its computer took. It starts at sign-in through a LaunchAgent, the Windows Startup folder or `~/.config/autostart`, and replaces the 1.42 launchd job (`finish-helper.sh` and the container's `watch` are gone). Setup opens JAP once with `?finish-helper=<id>`, so that browser knows its computer; `POST /api/applications/{id}/finish-now` takes `helper_id`, and the panel opens the form on this computer, else the only connected one, else the one picked, and names it. Panel, alert email and reason no longer say Mac. Migration 0019 adds `finish_helper` and `application.finish_helper_id`; `GET /api/finish-helper` is removed |
 | 0.37.0 | 30 Nov 2026 | Finish now and the puzzle alert (PRD 1.42, A7, A8). The panel of a Finish yourself: puzzle job has **Finish now** instead of Copy the finish command: `POST /api/applications/{id}/finish-now` records the press, and the JAP helper on the Mac (`infra/scripts/finish.py --watch`, kept running by launchd through `infra/scripts/finish-helper.sh`; `make finish-helper`, `finish-helper-off`, `finish-helper-status`, `finish-watch`) holds one `python -m pipeline.apply.finish watch` open in the app container, takes each press once, and opens the filled form with a notification. `GET /api/finish-helper` tells the panel whether the helper is connected (a heartbeat file the watch touches); a press not taken in 15 minutes is dropped. `export` now carries the resume and letter themselves, and the confirmation screenshot goes back through the pipe, so finishing works with live on the VM (before, `make finish` expected `data-live/` on the Mac). New `notify-puzzle` function: an email when a job starts waiting on a puzzle and one reminder after `JAP_PUZZLE_REMIND_HOURS` (24). Migration 0018 adds four columns to `application` |
 | 0.36.0 | 26 Nov 2026 | The reader's batch goes in its prompt (PRD 1.41, AH11). New `agent/inline.py`: `prompt` adds `in.json` and every `text/` file it names to the reader's `prompt.md`, `reply` takes the JSON object from the harness's last words into `out.json` (unless the session wrote one). `run.sh` uses both for every reader session and needs `python3` for the reader. Reader prompt 1.2: no tools, the answer as the reply, a placeholder salary is null. Tried on 5 batches Devin had read on 25 and 26 Nov (20 postings, 3 pairs): 5 requests and 87,413 tokens in, not 42 and 768,074; no posting missing, every hash and key right, the 3 pairs decided the same, 159 of 170 fields the same and the other 11 better. `make test-agent`: 112 checks |
 | 0.35.0 | 25 Nov 2026 | A reader run starts only the shards its postings need (PRD 1.40, R3, AH4). `agent/run.sh` starts one shard for each batch of postings to read (`unread` over `JAP_AGENT_BATCH`, rounded up), at least one for the pairs and at most `JAP_AGENT_SHARDS`; the run log says how many, and the run's trace names the shards started. On 25 Nov eight shards split 10 postings into six Devin sessions of 1 to 3 (309,906 tokens in, about 37,000 a session before its postings). `make test-agent`: 109 checks |

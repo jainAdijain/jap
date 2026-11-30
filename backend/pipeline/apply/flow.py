@@ -201,9 +201,9 @@ def form_of(app: Application) -> list[FormField]:
 
 
 # A form with a picture puzzle (CAPTCHA). JAP never tries to solve or get around one: it fills
-# every field it can, stops before Submit, and I finish on my Mac: Finish now in the job panel
-# asks the JAP helper there to open the same form filled in, in a visible browser (A7, PRD
-# 1.42), and `make finish` does the same from Terminal (JAP-11).
+# every field it can, stops before Submit, and I finish it on one of my computers: Finish now
+# in the job panel asks the JAP helper there to open the same form filled in, in a visible
+# browser (A7, PRD 1.43), and `make finish` does the same from Terminal (JAP-11).
 FINISH = PUZZLE_FOUND
 PUZZLE = {
     "key": "captcha",
@@ -211,7 +211,7 @@ PUZZLE = {
     "blocked": True,
     "finish": True,
     "reason": "The form has a picture puzzle, which JAP never solves. JAP filled in the rest "
-    "and stopped before Submit. Press Finish now: the form opens filled in on your Mac; "
+    "and stopped before Submit. Press Finish now: the form opens filled in on your computer; "
     "solve the puzzle and press Submit there, and JAP checks the confirmation.",
 }
 
@@ -221,8 +221,8 @@ def finish_only(pending: list[dict[str, Any]] | None) -> bool:
     return bool(pending) and all(q.get("key") == "captcha" for q in pending or [])
 
 
-# A7: how long a Finish now press waits for the helper on the Mac. A press the Mac did not
-# take in time (asleep, or the helper off) is dropped, so a window never opens hours later.
+# A7: how long a Finish now press waits for a computer's helper. A press no computer
+# takes in time (asleep, or the helper off) is dropped, so a window never opens hours later.
 FINISH_REQUEST_TTL = timedelta(minutes=15)
 
 
@@ -232,23 +232,28 @@ async def is_finish(session: AsyncSession, app_id: str) -> bool:
     return app.status == "needs_input" and finish_only(app.pending_questions)
 
 
-async def request_finish(session: AsyncSession, app_id: str) -> Application:
-    """Finish now (A7): ask the helper on the Mac to open the filled form. Pressing it again
-    asks again, so a window closed by mistake can be opened once more."""
+async def request_finish(
+    session: AsyncSession, app_id: str, helper_id: uuid.UUID | None = None
+) -> Application:
+    """Finish now (A7): ask a computer's JAP helper to open the filled form; `helper_id` is
+    the computer (PRD 1.43), or None for whichever connected helper asks first. Pressing it
+    again asks again, so a window closed by mistake can be opened once more."""
     app = await _app(session, app_id, lock=True)
     if app.status != "needs_input" or not finish_only(app.pending_questions):
         raise Stop(f"application is {app.status}, not waiting for you to finish it")
     app.finish_requested_at = datetime.now(UTC)
     app.finish_opened_at = None
+    app.finish_helper_id = helper_id
     await session.commit()
     event(log, "apply.finish_requested", "Finish now pressed", keep=True)
     return app
 
 
-async def claim_finish(session: AsyncSession) -> list[str]:
-    """The helper on the Mac takes the Finish now presses waiting for it (A7). One UPDATE
-    takes each press, so two helpers never open the same form twice; a press older than
-    FINISH_REQUEST_TTL is dropped instead."""
+async def claim_finish(session: AsyncSession, helper_id: uuid.UUID) -> list[str]:
+    """A computer's JAP helper takes the Finish now presses meant for it, or for any
+    computer (A7). One UPDATE takes each press, so two helpers never open the same form
+    twice, and it records which computer opened it; a press older than FINISH_REQUEST_TTL
+    is dropped instead."""
     now = datetime.now(UTC)
     await session.execute(
         update(Application)
@@ -263,8 +268,9 @@ async def claim_finish(session: AsyncSession) -> list[str]:
         .where(
             Application.finish_requested_at.is_not(None),
             Application.status == "needs_input",
+            (Application.finish_helper_id == helper_id) | Application.finish_helper_id.is_(None),
         )
-        .values(finish_requested_at=None, finish_opened_at=now)
+        .values(finish_requested_at=None, finish_opened_at=now, finish_helper_id=helper_id)
         .returning(Application.id)
     )
     ids = [str(i) for i in rows]
@@ -485,7 +491,7 @@ async def settle(session: AsyncSession, app: Application, pending: list[dict[str
 
 async def to_finish(session: AsyncSession, app: Application) -> None:
     """Finish yourself: puzzle. The attempt waits at Needs input with only the puzzle open,
-    and the listing says Finish yourself, until the helper on the Mac (or I) report it sent."""
+    and the listing says Finish yourself, until a computer's helper (or I) report it sent."""
     app.status = "needs_input"
     app.pending_questions = [dict(PUZZLE)]
     app.review_reason = FINISH

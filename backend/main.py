@@ -11,7 +11,9 @@ from api import (
     boards,
     duplicates,
     errors,
+    finish_helpers,
     health,
+    helper,
     insights,
     listings,
     ops,
@@ -32,7 +34,7 @@ settings = get_settings()
 setup_logging()
 setup_sentry()
 
-app = FastAPI(title="JAP", version="0.37.0")
+app = FastAPI(title="JAP", version="0.38.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -47,10 +49,12 @@ guards.install(app)
 # Open without a session: /api/health (service status only) and the sign-in routes (PRD S6).
 app.include_router(health.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+# A computer's JAP helper, with its own key instead of a session (api/helper.py, PRD 1.43).
+app.include_router(helper.router, prefix="/api")
 # Everything else needs a signed-in session (PRD S6, S7).
 for module in (
     profile, resumes, boards, answers, runs, postings, listings, duplicates, applications, ops,
-    insights,
+    insights, finish_helpers,
 ):  # fmt: skip
     app.include_router(module.router, prefix="/api", dependencies=[Depends(current_user)])
 

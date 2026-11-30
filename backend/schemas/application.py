@@ -41,7 +41,7 @@ class PendingOut(BaseModel):
     options: list[str] = []
     blocked: bool = False  # a CAPTCHA or a file: can't be answered here
     draft_failed: bool = False  # a free-text question the writer model couldn't draft
-    finish: bool = False  # the picture puzzle: I finish the filled form on the Mac (A7)
+    finish: bool = False  # the picture puzzle: I finish the filled form on my computer (A7)
 
 
 class ClaimOut(BaseModel):
@@ -82,16 +82,57 @@ class ApplicationOut(BaseModel):
     has_trace: bool
     # Failed after Submit was pressed, outcome unknown: Retry asks me to check first
     submit_pressed: bool = False
-    # Finish now (A7): pressed and waiting for the helper on the Mac, or opened by it
+    # Finish now (A7): pressed and waiting for a computer's helper, or opened by it
     finish_requested_at: datetime | None = None
     finish_opened_at: datetime | None = None
+    finish_helper_id: UUID | None = None
+
+
+class FinishNowIn(BaseModel):
+    """Which computer opens the form (A7, PRD 1.43); none means any connected one."""
+
+    helper_id: UUID | None = None
 
 
 class FinishHelperOut(BaseModel):
-    """Whether the JAP helper on the Mac is connected, for Finish now (A7)."""
+    """A computer that opens Finish now forms (A7, PRD 1.43). Never its key."""
 
+    id: UUID
+    name: str
+    platform: str | None
     connected: bool
-    seen_at: datetime | None
+    last_seen_at: datetime | None
+    created_at: datetime
+
+
+class FinishHelperIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class FinishHelperAdded(FinishHelperOut):
+    """Shown once, when the computer is added: its key and the commands that use it."""
+
+    key: str
+    api_url: str
+
+
+class HelperJob(BaseModel):
+    id: UUID
+    company: str
+    title: str
+
+
+class HelperPoll(BaseModel):
+    """What a computer's helper gets when it asks for work (api/helper.py)."""
+
+    helper_id: UUID
+    name: str
+    ui_url: str
+    open: list[HelperJob]
+
+
+class HelperDoneIn(BaseModel):
+    screenshot_png_base64: str | None = Field(default=None, max_length=20_000_000)
 
 
 class AnswersIn(BaseModel):
