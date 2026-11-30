@@ -16,6 +16,7 @@ from functions.form_check import form_check_fn
 from functions.health_watch import health_watch
 from functions.notify_applied import notify_applied
 from functions.notify_failure import notify_failure
+from functions.notify_puzzle import notify_puzzle
 from functions.parse_resume import parse_resume
 from functions.ping import ping
 from functions.run_pipeline import run_pipeline
@@ -32,6 +33,7 @@ ALL_FUNCTIONS: list[inngest.Function[Any]] = [
     apply_listing,
     notify_applied,
     notify_failure,
+    notify_puzzle,
     daily_backup,
     form_check_fn,
     health_watch,

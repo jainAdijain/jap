@@ -396,6 +396,117 @@ async def test_a_puzzle_is_finish_yourself(
     assert (await api.post(f"/api/applications/{app_id}/finished")).status_code == 409
 
 
+async def test_finish_now_opens_the_form_on_the_mac(
+    setup: dict[str, Any], sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch,
+    api: httpx.AsyncClient, events: list[tuple[str, dict[str, Any]]],
+) -> None:  # fmt: skip
+    """A7 (PRD 1.42): Finish now asks the JAP helper on the Mac to open the filled form. The
+    helper takes each press once, gets the resume itself through the pipe (the Mac has no
+    copy of live's data folder), and its confirmation screenshot makes the job Applied."""
+    import base64
+
+    _fake_form(monkeypatch, FORM, captcha=True)
+    app_id = await _prepare(setup["listing"])
+    helper = (await api.get("/api/finish-helper")).json()
+    assert helper == {"connected": False, "seen_at": None}
+
+    resp = await api.post(f"/api/applications/{app_id}/finish-now")
+    assert resp.status_code == 200
+    assert resp.json()["finish_requested_at"] and resp.json()["finish_opened_at"] is None
+    async with get_sessionmaker()() as session:
+        assert await flow.claim_finish(session) == [app_id]
+        assert await flow.claim_finish(session) == []  # taken once, by one helper
+        exported = await finish.export(session, app_id)
+    app = (await api.get(f"/api/applications/{app_id}")).json()
+    assert app["finish_requested_at"] is None and app["finish_opened_at"]
+    assert base64.b64decode(exported["files"]["resume"]["content"]) == b"%PDF-1.4 resume"
+
+    # A press the Mac does not take within 15 minutes is dropped, never opened hours later.
+    await api.post(f"/api/applications/{app_id}/finish-now")
+    sql.execute(
+        "UPDATE application SET finish_requested_at = now() - interval '16 minutes' WHERE id = %s",
+        (app_id,),
+    )
+    assert (await api.get(f"/api/applications/{app_id}")).json()["finish_requested_at"] is None
+    async with get_sessionmaker()() as session:
+        assert await flow.claim_finish(session) == []
+
+    # The helper connected: the heartbeat the watch touches.
+    finish._beat()
+    assert (await api.get("/api/finish-helper")).json()["connected"] is True
+
+    async def fake_send(name: str, data: dict[str, Any] | None = None) -> None:
+        events.append((name, data or {}))
+
+    monkeypatch.setattr(finish, "send", fake_send)
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\nconfirmation").decode()
+    assert finish.save_shot(app_id, "not base64!") is None
+    shot = finish.save_shot(app_id, png)
+    assert shot is not None and shot.endswith(f"{app_id}-finished.png")
+    async with get_sessionmaker()() as session:
+        await finish.done(session, app_id, finish._relative(shot))
+    app = (await api.get(f"/api/applications/{app_id}")).json()
+    assert app["status"] == "applied" and app["has_screenshot"]
+    assert events[-1] == ("application/submitted", {"application_id": app_id})
+    assert (await api.post(f"/api/applications/{app_id}/finish-now")).status_code == 409
+
+
+async def test_the_helper_watch_prints_each_press_once(
+    setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch, api: httpx.AsyncClient,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The container side of the helper (A7): one JSON line per press, with the job's
+    company and title for the Mac's notification, and the heartbeat touched."""
+    _fake_form(monkeypatch, FORM, captcha=True)
+    app_id = await _prepare(setup["listing"])
+    await api.post(f"/api/applications/{app_id}/finish-now")
+
+    class Stop(Exception):
+        pass
+
+    async def one_round(_: float) -> None:
+        raise Stop
+
+    monkeypatch.setattr(finish, "_wait", one_round)
+    with pytest.raises(Stop):
+        await finish.watch()
+    line = json.loads(capsys.readouterr().out.strip())
+    assert line["open"] == app_id and line["title"] and line["company"]
+    assert finish.helper_seen() is not None
+
+
+async def test_a_puzzle_is_emailed_once_and_reminded_once(
+    setup: dict[str, Any], sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch,
+    api: httpx.AsyncClient,
+) -> None:  # fmt: skip
+    """A8 (PRD 1.42): a job waiting on a puzzle is emailed when it starts waiting and once
+    more a day later, through the usual mailbox; never once it is sent, and never with my
+    answers in it."""
+    from pipeline import alerts
+
+    _fake_form(monkeypatch, FORM, captcha=True)
+    app_id = await _prepare(setup["listing"])
+    aid = uuid.UUID(app_id)
+    async with get_sessionmaker()() as session:
+        assert await flow.is_finish(session, app_id)
+        mail = await alerts.puzzle_alert(session, aid)
+        assert mail is not None and mail.to == "asha.rao@example.com"
+        assert mail.subject.startswith("JAP: finish this one yourself: ")
+        assert "Finish now" in mail.body and f"?listing={setup['listing']}" in mail.body
+        assert "+91" not in mail.body and "linkedin.com" not in mail.body
+        await alerts.mark_puzzle_sent(session, aid, reminder=False)
+        assert await alerts.puzzle_alert(session, aid) is None
+        reminder = await alerts.puzzle_alert(session, aid, reminder=True)
+        assert reminder is not None and reminder.body.startswith("Still waiting since ")
+        await alerts.mark_puzzle_sent(session, aid, reminder=True)
+        assert await alerts.puzzle_alert(session, aid, reminder=True) is None
+
+    assert (await api.post(f"/api/applications/{app_id}/finished")).status_code == 200
+    async with get_sessionmaker()() as session:
+        assert await alerts.puzzle_alert(session, aid) is None  # sent: nothing to finish
+        await alerts.mark_puzzle_sent(session, aid, reminder=False)  # Applied stays frozen
+
+
 async def test_a_puzzle_at_submit_is_finish_yourself(
     setup: dict[str, Any], sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch,
     api: httpx.AsyncClient,

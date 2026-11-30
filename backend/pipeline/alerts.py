@@ -1,6 +1,8 @@
 """Failure alerts (Phase 8, PRD Hosting and operations): one email to the address on My
 profile when a run fails or a board in it can't be fetched, when an application ends
-Failed, and when the weekly form test finds a form JAP can no longer read.
+Failed, and when the weekly form test finds a form JAP can no longer read. From 1.42 (A8),
+also when a job waits for me to solve a picture puzzle, and once more a day later if it
+still waits, so it does not go stale (functions/notify_puzzle.py).
 
 Each alert is sent once: run.alert_sent_at and application.alert_sent_at are set after the
 send, as their own step (functions/notify_failure.py), like the confirmation email. Alerts
@@ -117,6 +119,56 @@ async def form_check_alert(session: AsyncSession, check_ids: list[uuid.UUID]) ->
         subject=f"JAP alert: form test failed for {', '.join(c.ats.title() for c in bad)}",
         body="\n".join(lines) + "\n",
     )
+
+
+async def puzzle_alert(
+    session: AsyncSession, app_id: uuid.UUID, *, reminder: bool = False
+) -> Mail | None:
+    """The email for a job waiting at Finish yourself: puzzle (A8), or None when it no longer
+    waits or this one was sent. It names the job and links to its panel, where Finish now
+    opens the form on the Mac; it never carries answers, letters or resume text."""
+    app = await session.get(Application, app_id)
+    if app is None or app.status != "needs_input":
+        return None
+    if not app.pending_questions or any(q.get("key") != "captcha" for q in app.pending_questions):
+        return None
+    if (app.puzzle_reminder_sent_at if reminder else app.puzzle_alert_sent_at) is not None:
+        return None
+    listing = await session.get(Listing, app.listing_id)
+    assert listing is not None
+    company = await session.get(Company, listing.company_id)
+    title = str((app.jd_snapshot or {}).get("title") or listing.title_display)
+    company_name = company.name if company else ""
+    lines = [
+        f"{title} at {company_name} is waiting for you: its form has a picture puzzle, which "
+        "JAP never solves. JAP filled in everything else and stopped before Submit, so nothing "
+        "has been sent.",
+        "",
+        "Open the job in JAP and press Finish now. The form opens filled in on your Mac; solve "
+        "the puzzle and press Submit there, and JAP marks the job Sent.",
+        "",
+        f"Job in JAP: {_ui(f'?listing={listing.id}')}",
+    ]
+    if reminder:
+        lines.insert(0, f"Still waiting since {_local(app.updated_at)}.")
+        lines.insert(1, "")
+    subject = "still waiting for you" if reminder else "finish this one yourself"
+    return Mail(
+        to=await _to(session),
+        subject=f"JAP: {subject}: {title} at {company_name}",
+        body="\n".join(lines) + "\n",
+    )
+
+
+async def mark_puzzle_sent(session: AsyncSession, app_id: uuid.UUID, *, reminder: bool) -> None:
+    app = await session.get(Application, app_id)
+    if app is None or app.status != "needs_input":
+        return  # Applied is frozen (A2); a job finished meanwhile needs no mark
+    if reminder:
+        app.puzzle_reminder_sent_at = datetime.now(UTC)
+    else:
+        app.puzzle_alert_sent_at = datetime.now(UTC)
+    await session.commit()
 
 
 async def mark_sent(session: AsyncSession, kind: str, target: uuid.UUID) -> None:

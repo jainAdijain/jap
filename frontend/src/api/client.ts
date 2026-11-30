@@ -324,7 +324,11 @@ export type Application = {
   has_screenshot: boolean
   has_trace: boolean
   submit_pressed: boolean
+  // Finish now (A7): pressed and waiting for the JAP helper on the Mac, or opened by it
+  finish_requested_at: string | null
+  finish_opened_at: string | null
 }
+export type FinishHelper = { connected: boolean; seen_at: string | null }
 export type ListingDetail = ListingRow & {
   skills: string[]
   seniority: string | null
@@ -486,6 +490,9 @@ export const api = {
     request<Application>(`/api/applications/${appId}/answer`, json('POST', { answers, save_to_bank: saveToBank })),
   // Finish yourself: I solved the puzzle and sent the form myself (JAP-11)
   finished: (appId: string) => request<Application>(`/api/applications/${appId}/finished`, json('POST', {})),
+  // Finish now (A7): the JAP helper on the Mac opens the filled form in a browser window
+  finishNow: (appId: string) => request<Application>(`/api/applications/${appId}/finish-now`, json('POST', {})),
+  finishHelper: () => request<FinishHelper>('/api/finish-helper'),
   retry: (appId: string, checked = false) =>
     request<{ listing_id: string; queued: boolean }>(`/api/applications/${appId}/retry`, json('POST', { checked })),
   fileUrl: (kind: 'screenshot' | 'trace' | 'cover_letter', appId: string) => `${API_URL}/api/files/${kind}/${appId}`,

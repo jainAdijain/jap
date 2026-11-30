@@ -117,6 +117,9 @@ class Settings(BaseSettings):
     # Health alerts by email (O6). Off where nothing should be sent (dev and test).
     jap_alerts_enabled: bool = True
     jap_alert_errors_per_hour: int = 10
+    # A8 (PRD 1.42): a job waiting at Finish yourself: puzzle is emailed once when it starts
+    # waiting, and once more after this many hours if it still waits. 0 = no reminder.
+    jap_puzzle_remind_hours: int = 24
 
     # Sentry's free plan (O15): empty means off. Only redacted errors are sent.
     sentry_dsn: str = ""

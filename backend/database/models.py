@@ -291,6 +291,12 @@ class Application(Timestamps, Base):
     writer_left_out_inputs: Mapped[str | None] = mapped_column(Text)
     # O26 (PRD 1.38): the AI writer's answers as imported, to count those I changed.
     writer_answers: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # A7 (PRD 1.42): Finish now was pressed, and when the helper on the Mac opened the form.
+    finish_requested_at: Mapped[datetime | None]
+    finish_opened_at: Mapped[datetime | None]
+    # A8 (PRD 1.42): the puzzle alert email and its one reminder, each sent once.
+    puzzle_alert_sent_at: Mapped[datetime | None]
+    puzzle_reminder_sent_at: Mapped[datetime | None]
 
 
 class AnswerBank(Timestamps, Base):

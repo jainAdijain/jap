@@ -6,7 +6,8 @@ cover-letter when the form's cover letter field is mandatory (C1), then Needs in
 Ready for review waits, then submit (cap and gap first) and
 application/submitted for the email. Review mode always stops at Ready for review until I
 press Approve; nothing is submitted before. Automatic mode submits unless something about
-the job is unclear (A3). A Failed attempt sends application/failed for the alert email.
+the job is unclear (A3). A Failed attempt sends application/failed for the alert email, and
+one that waits at Finish yourself: puzzle sends application/puzzle for its own (A8).
 
 Concurrency 1: Inngest counts executing steps, not runs, so this means one browser at a
 time while attempts waiting for me (Ready for review, Needs input) hold no slot. A press
@@ -83,7 +84,8 @@ async def map_step(app_id: str) -> dict[str, Any]:
             m = await flow.map_fields(session, app_id)
         except flow.Stop as exc:
             return {"status": "stopped", "reason": str(exc)}
-        return {"status": m.status, "drafted": m.drafted, "pending": m.pending}
+        finish = m.status == "needs_input" and await flow.is_finish(session, app_id)
+        return {"status": m.status, "drafted": m.drafted, "pending": m.pending, "finish": finish}
 
 
 async def letter_step(app_id: str) -> dict[str, Any]:
@@ -139,6 +141,14 @@ async def _alert(ctx: inngest.Context, app_id: str) -> None:
     """The failure alert email (notify-failure)."""
     await ctx.step.send_event(
         "send-failed", inngest.Event(name="application/failed", data={"application_id": app_id})
+    )
+
+
+async def _puzzle(ctx: inngest.Context, app_id: str, tag: str) -> None:
+    """The puzzle alert email, and its reminder a day later (notify-puzzle, A8)."""
+    await ctx.step.send_event(
+        f"send-puzzle-{tag}",
+        inngest.Event(name="application/puzzle", data={"application_id": app_id}),
     )
 
 
@@ -205,6 +215,8 @@ async def apply_listing(ctx: inngest.Context) -> dict[str, Any]:
             written = await ctx.step.run(f"cover-letter-{p}", letter_step, app_id)
             status = str(written["status"])
         if status == "needs_input":
+            if mapped.get("finish"):
+                await _puzzle(ctx, app_id, str(p))
             status = await wait_for_me(
                 ctx, app_id, "application/answered", "needs_input", f"input-{p}"
             )
@@ -230,6 +242,7 @@ async def apply_listing(ctx: inngest.Context) -> dict[str, Any]:
             )
             continue
         if result.get("status") == "needs_input":  # Finish yourself: a puzzle (JAP-11)
+            await _puzzle(ctx, app_id, f"submit-{i}")
             status = await wait_for_me(ctx, app_id, "application/answered", "needs_input", "finish")
             if status == "expired":
                 await ctx.step.run("expire-finish", expire_step, app_id, "finished application")

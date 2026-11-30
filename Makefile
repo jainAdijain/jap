@@ -48,7 +48,7 @@ REFUSE_LIVE_ON_MAC = test "$$(uname)" != Darwin -o "$(LIVE_ON_THIS_MAC)" = 1 || 
 	echo "To move it back here: stop it on the VM first, then run this again with LIVE_ON_THIS_MAC=1."; exit 1; }
 
 .DEFAULT_GOAL := help
-.PHONY: help env live-not-here tunnel-start tunnel-stop tunnel-status mac-wake start stop restart reset clean logs ps migrate seed test test-app test-ui qa backup restore close-unfollowed form-check health-check errors two-step-off sign-out-all set-password email-test code-mail-check ollama-check llm-check reader-export reader-import reader-status writer-export writer-import writer-status agent-trace-send agent-run agent-check agent-schedule agent-unschedule agent-status test-agent finish demo demo-clear
+.PHONY: help env live-not-here tunnel-start tunnel-stop tunnel-status mac-wake start stop restart reset clean logs ps migrate seed test test-app test-ui qa backup restore close-unfollowed form-check health-check errors two-step-off sign-out-all set-password email-test code-mail-check ollama-check llm-check reader-export reader-import reader-status writer-export writer-import writer-status agent-trace-send agent-run agent-check agent-schedule agent-unschedule agent-status test-agent finish finish-watch finish-helper finish-helper-off finish-helper-status demo demo-clear
 
 help: ## List the targets
 	@grep -hE '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "} {printf "  make %-13s %s\n", $$1, $$2}'
@@ -225,11 +225,27 @@ agent-status: ## Whether the AI reader and writer are scheduled, how their last 
 test-agent: ## The runner against a stand-in JAP and a stand-in harness (no model, no Docker)
 	@agent/tests/run_test.sh
 
+FINISH_RUN = JAP_COMPOSE='$(COMPOSE)' JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' \
+	uv run --quiet --with playwright==1.64.1 python
+
 finish: ## Finish a job with a picture puzzle: the filled form opens on this Mac (APP=<id>)
 	@command -v uv >/dev/null || { echo "make finish needs uv on the Mac: brew install uv"; exit 1; }
 	@uv run --quiet --with playwright==1.64.1 python -m playwright install chromium >/dev/null
-	@JAP_COMPOSE='$(COMPOSE)' JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' \
-		uv run --quiet --with playwright==1.64.1 python infra/scripts/finish.py $(APP)
+	@$(FINISH_RUN) infra/scripts/finish.py $(APP)
+
+finish-watch: ## The JAP helper in this terminal: Finish now in a job's panel opens its form here
+	@command -v uv >/dev/null || { echo "The JAP helper needs uv on the Mac: brew install uv"; exit 1; }
+	@uv run --quiet --with playwright==1.64.1 python -m playwright install chromium >/dev/null
+	@PYTHONUNBUFFERED=1 $(FINISH_RUN) infra/scripts/finish.py --watch
+
+finish-helper: ## Keep the JAP helper running on this Mac (launchd): make ENV=live finish-helper
+	@ENV=$(ENV) JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' infra/scripts/finish-helper.sh install
+
+finish-helper-off: ## Stop the JAP helper and remove it from this Mac's login items
+	@ENV=$(ENV) JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' infra/scripts/finish-helper.sh remove
+
+finish-helper-status: ## Whether the JAP helper runs on this Mac, and its last lines
+	@ENV=$(ENV) JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' infra/scripts/finish-helper.sh status
 
 llm-check: ## One test call to each OpenRouter model (needs OPENROUTER_API_KEY in .env)
 	$(COMPOSE) exec app python -m llm.check
