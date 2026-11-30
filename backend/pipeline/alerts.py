@@ -126,7 +126,7 @@ async def puzzle_alert(
 ) -> Mail | None:
     """The email for a job waiting at Finish yourself: puzzle (A8), or None when it no longer
     waits or this one was sent. It names the job and links to its panel, where Finish now
-    opens the form on the Mac; it never carries answers, letters or resume text."""
+    opens the form on my computer; it never carries answers, letters or resume text."""
     app = await session.get(Application, app_id)
     if app is None or app.status != "needs_input":
         return None
@@ -144,8 +144,8 @@ async def puzzle_alert(
         "JAP never solves. JAP filled in everything else and stopped before Submit, so nothing "
         "has been sent.",
         "",
-        "Open the job in JAP and press Finish now. The form opens filled in on your Mac; solve "
-        "the puzzle and press Submit there, and JAP marks the job Sent.",
+        "Open the job in JAP and press Finish now. The form opens filled in on your computer; "
+        "solve the puzzle and press Submit there, and JAP marks the job Sent.",
         "",
         f"Job in JAP: {_ui(f'?listing={listing.id}')}",
     ]

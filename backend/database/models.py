@@ -294,9 +294,23 @@ class Application(Timestamps, Base):
     # A7 (PRD 1.42): Finish now was pressed, and when the helper on the Mac opened the form.
     finish_requested_at: Mapped[datetime | None]
     finish_opened_at: Mapped[datetime | None]
+    # A7 (PRD 1.43): the computer the press is meant for, then the one that opened the form.
+    finish_helper_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     # A8 (PRD 1.42): the puzzle alert email and its one reminder, each sent once.
     puzzle_alert_sent_at: Mapped[datetime | None]
     puzzle_reminder_sent_at: Mapped[datetime | None]
+
+
+class FinishHelper(Timestamps, Base):
+    """A computer that opens Finish now forms (A7, PRD 1.43), with its own key, kept hashed."""
+
+    __tablename__ = "finish_helper"
+
+    id: Mapped[uuid.UUID] = _id()
+    name: Mapped[str] = mapped_column(Text)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    platform: Mapped[str | None] = mapped_column(Text)
+    last_seen_at: Mapped[datetime | None]
 
 
 class AnswerBank(Timestamps, Base):

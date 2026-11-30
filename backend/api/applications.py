@@ -5,7 +5,7 @@ reads the new status when it wakes (pipeline/apply/flow.py).
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -15,12 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.errors import ApiError
 from config import get_settings
-from database.models import Application, Listing, ResumeVersion
+from database.models import Application, FinishHelper, Listing, ResumeVersion
 from database.session import Session
 from functions.events import send
 from observability import timeline
 from pipeline.apply.answers import save_to_bank
-from pipeline.apply.finish import helper_seen
 from pipeline.apply.flow import (
     FINISH_REQUEST_TTL,
     MAYBE_SENT,
@@ -38,7 +37,7 @@ from schemas.application import (
     ClaimOut,
     CoverLetterOut,
     FieldOut,
-    FinishHelperOut,
+    FinishNowIn,
     FrozenJd,
     PendingOut,
     ResumeRef,
@@ -126,11 +125,12 @@ async def to_out(session: AsyncSession, app: Application) -> ApplicationOut:
         has_trace=_exists(app.trace_path),
         finish_requested_at=_still_asked(app.finish_requested_at),
         finish_opened_at=app.finish_opened_at,
+        finish_helper_id=app.finish_helper_id,
     )
 
 
 def _still_asked(at: datetime | None) -> datetime | None:
-    """A Finish now press the Mac has not taken, while it still may (FINISH_REQUEST_TTL)."""
+    """A Finish now press no computer has taken, while it still may (FINISH_REQUEST_TTL)."""
     return at if at is not None and datetime.now(UTC) - at < FINISH_REQUEST_TTL else None
 
 
@@ -247,7 +247,7 @@ async def answer(app_id: uuid.UUID, body: AnswerQuestionsIn, session: Session) -
 @router.post("/applications/{app_id}/finished", response_model=ApplicationOut)
 async def finished_by_me(app_id: uuid.UUID, session: Session) -> ApplicationOut:
     """Finish yourself: I solved the puzzle and pressed Submit on the employer's form myself
-    (JAP-11). The helper on the Mac calls the same step when it sees the confirmation."""
+    (JAP-11). A computer's helper calls the same step when it sees the confirmation."""
     try:
         app = await finished(session, str(app_id), None)
     except Stop as exc:
@@ -258,27 +258,19 @@ async def finished_by_me(app_id: uuid.UUID, session: Session) -> ApplicationOut:
     return await to_out(session, app)
 
 
-# The helper checks every 2 seconds (pipeline/apply/finish.py); 20 allows for a slow ssh.
-HELPER_FRESH = timedelta(seconds=20)
-
-
-@router.get("/finish-helper", response_model=FinishHelperOut)
-async def finish_helper() -> FinishHelperOut:
-    """Whether the JAP helper on the Mac is connected, so the panel can say what Finish now
-    will do before I press it (A7)."""
-    seen = helper_seen()
-    return FinishHelperOut(
-        connected=seen is not None and datetime.now(UTC) - seen < HELPER_FRESH, seen_at=seen
-    )
-
-
 @router.post("/applications/{app_id}/finish-now", response_model=ApplicationOut)
-async def finish_now(app_id: uuid.UUID, session: Session) -> ApplicationOut:
-    """Finish now (A7): the helper on the Mac opens this job's form filled in, in a visible
-    browser, within a few seconds. I solve the puzzle and press Submit there; the helper sees
-    the confirmation and the job is Applied, as with make finish (JAP-11)."""
+async def finish_now(
+    app_id: uuid.UUID, session: Session, body: FinishNowIn | None = None
+) -> ApplicationOut:
+    """Finish now (A7, PRD 1.43): the JAP helper on the chosen computer (the one I pressed it
+    on, or one I picked) opens this job's form filled in, in a visible browser, within a few
+    seconds. I solve the puzzle and press Submit there; the helper sees the confirmation and
+    the job is Applied, as with make finish (JAP-11)."""
+    helper_id = body.helper_id if body else None
+    if helper_id is not None and await session.get(FinishHelper, helper_id) is None:
+        raise ApiError(404, "not_found", "That computer was removed. Pick another one.")
     try:
-        app = await request_finish(session, str(app_id))
+        app = await request_finish(session, str(app_id), helper_id)
     except Stop as exc:
         raise ApiError(409, "conflict", str(exc)) from exc
     await session.refresh(app)

@@ -4,6 +4,7 @@ import { api, type Run, type Status, type Switches } from '../api/client'
 import { atsLabel, errorText, money, STARTED_BY, when } from '../format'
 import { useApp } from '../appContext'
 import AccountSection from './AccountSection'
+import ComputersSection from './ComputersSection'
 
 const hhmm = (t: string) => t.slice(0, 5)
 const size = (bytes: number) =>
@@ -551,6 +552,8 @@ export default function SettingsPage() {
           </span>
         </div>
       </div>
+
+      <ComputersSection />
 
       <AccountSection />
 

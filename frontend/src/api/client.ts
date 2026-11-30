@@ -324,11 +324,15 @@ export type Application = {
   has_screenshot: boolean
   has_trace: boolean
   submit_pressed: boolean
-  // Finish now (A7): pressed and waiting for the JAP helper on the Mac, or opened by it
+  // Finish now (A7): pressed and waiting for a computer's JAP helper, or opened by it;
+  // finish_helper_id is the computer it is meant for, then the one that opened it
   finish_requested_at: string | null
   finish_opened_at: string | null
+  finish_helper_id: string | null
 }
-export type FinishHelper = { connected: boolean; seen_at: string | null }
+// A computer that finishes puzzle jobs (A7, PRD 1.43); its key is shown only when added
+export type FinishHelper = { id: string; name: string; platform: string | null; connected: boolean; last_seen_at: string | null; created_at: string }
+export type FinishHelperAdded = FinishHelper & { key: string; api_url: string }
 export type ListingDetail = ListingRow & {
   skills: string[]
   seniority: string | null
@@ -490,9 +494,11 @@ export const api = {
     request<Application>(`/api/applications/${appId}/answer`, json('POST', { answers, save_to_bank: saveToBank })),
   // Finish yourself: I solved the puzzle and sent the form myself (JAP-11)
   finished: (appId: string) => request<Application>(`/api/applications/${appId}/finished`, json('POST', {})),
-  // Finish now (A7): the JAP helper on the Mac opens the filled form in a browser window
-  finishNow: (appId: string) => request<Application>(`/api/applications/${appId}/finish-now`, json('POST', {})),
-  finishHelper: () => request<FinishHelper>('/api/finish-helper'),
+  // Finish now (A7): the JAP helper on the chosen computer (none: any) opens the filled form
+  finishNow: (appId: string, helperId: string | null) => request<Application>(`/api/applications/${appId}/finish-now`, json('POST', { helper_id: helperId })),
+  finishHelpers: () => request<FinishHelper[]>('/api/finish-helpers'),
+  addFinishHelper: (name: string) => request<FinishHelperAdded>('/api/finish-helpers', json('POST', { name })),
+  removeFinishHelper: (id: string) => request<void>(`/api/finish-helpers/${id}`, { method: 'DELETE' }),
   retry: (appId: string, checked = false) =>
     request<{ listing_id: string; queued: boolean }>(`/api/applications/${appId}/retry`, json('POST', { checked })),
   fileUrl: (kind: 'screenshot' | 'trace' | 'cover_letter', appId: string) => `${API_URL}/api/files/${kind}/${appId}`,

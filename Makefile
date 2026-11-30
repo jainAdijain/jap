@@ -228,24 +228,28 @@ test-agent: ## The runner against a stand-in JAP and a stand-in harness (no mode
 FINISH_RUN = JAP_COMPOSE='$(COMPOSE)' JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' \
 	uv run --quiet --with playwright==1.64.1 python
 
-finish: ## Finish a job with a picture puzzle: the filled form opens on this Mac (APP=<id>)
-	@command -v uv >/dev/null || { echo "make finish needs uv on the Mac: brew install uv"; exit 1; }
+finish: ## Finish a job with a picture puzzle here, through Docker: the filled form opens (APP=<id>)
+	@command -v uv >/dev/null || { echo "make finish needs uv: https://docs.astral.sh/uv/"; exit 1; }
 	@uv run --quiet --with playwright==1.64.1 python -m playwright install chromium >/dev/null
 	@$(FINISH_RUN) infra/scripts/finish.py $(APP)
 
-finish-watch: ## The JAP helper in this terminal: Finish now in a job's panel opens its form here
-	@command -v uv >/dev/null || { echo "The JAP helper needs uv on the Mac: brew install uv"; exit 1; }
-	@uv run --quiet --with playwright==1.64.1 python -m playwright install chromium >/dev/null
-	@PYTHONUNBUFFERED=1 $(FINISH_RUN) infra/scripts/finish.py --watch
+# The JAP helper on any computer (PRD 1.43, A7), over HTTPS with the key from Settings,
+# Computers that finish puzzle jobs. On Windows, run the command Settings shows instead.
+HELPER_RUN = uv run --quiet --with playwright==1.64.1 --with certifi python infra/scripts/finish.py
 
-finish-helper: ## Keep the JAP helper running on this Mac (launchd): make ENV=live finish-helper
-	@ENV=$(ENV) JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' infra/scripts/finish-helper.sh install
+finish-helper: ## Set up the JAP helper on this computer: make finish-helper URL=https://<JAP> KEY=jap_fh_...
+	@command -v uv >/dev/null || { echo "The JAP helper needs uv: https://docs.astral.sh/uv/"; exit 1; }
+	@test -n "$(URL)" -a -n "$(KEY)" || { echo "Add the computer in JAP Settings and copy URL and KEY from there"; exit 1; }
+	@$(HELPER_RUN) --setup '$(URL)' '$(KEY)'
 
-finish-helper-off: ## Stop the JAP helper and remove it from this Mac's login items
-	@ENV=$(ENV) JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' infra/scripts/finish-helper.sh remove
+finish-watch: ## The JAP helper in this terminal instead (after make finish-helper)
+	@PYTHONUNBUFFERED=1 $(HELPER_RUN) --run
 
-finish-helper-status: ## Whether the JAP helper runs on this Mac, and its last lines
-	@ENV=$(ENV) JAP_DATA_HOST_DIR='$(JAP_DATA_HOST_DIR)' infra/scripts/finish-helper.sh status
+finish-helper-off: ## Stop the JAP helper on this computer and stop it starting at sign-in
+	@$(HELPER_RUN) --remove
+
+finish-helper-status: ## Which computer this is in JAP, whether the helper starts at sign-in, its last lines
+	@$(HELPER_RUN) --status
 
 llm-check: ## One test call to each OpenRouter model (needs OPENROUTER_API_KEY in .env)
 	$(COMPOSE) exec app python -m llm.check

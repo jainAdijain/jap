@@ -59,7 +59,9 @@ async def test_every_route_but_health_and_sign_in_needs_a_session(anon: httpx.As
         for method in methods:
             resp = await anon.request(method.upper(), _concrete(path))
             assert resp.status_code == 401, f"{method} {path} answered {resp.status_code}"
-            assert resp.json()["error"]["code"] == "signed_out"
+            # A computer's JAP helper uses its own key instead (api/helper.py, PRD 1.43).
+            code = "bad_key" if path.startswith("/api/helper/") else "signed_out"
+            assert resp.json()["error"]["code"] == code
             checked += 1
     assert checked > 30
 

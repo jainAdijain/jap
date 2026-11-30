@@ -370,7 +370,7 @@ async def test_a_puzzle_is_finish_yourself(
 ) -> None:  # fmt: skip
     """JAP-11: a form with a picture puzzle is filled in and waits at Finish yourself:
     puzzle, in Automatic mode too; never skipped and never submitted by JAP. I finish it on
-    the Mac (make finish) or press I sent it, and the job is Applied."""
+    my computer (make finish) or press I sent it, and the job is Applied."""
     sql.execute("UPDATE profile SET apply_mode = 'automatic'")
     _fake_form(monkeypatch, FORM, captcha=True)
     app_id = await _prepare(setup["listing"])
@@ -396,83 +396,109 @@ async def test_a_puzzle_is_finish_yourself(
     assert (await api.post(f"/api/applications/{app_id}/finished")).status_code == 409
 
 
-async def test_finish_now_opens_the_form_on_the_mac(
+async def test_finish_now_opens_the_form_on_the_computer_i_pick(
     setup: dict[str, Any], sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch,
     api: httpx.AsyncClient, events: list[tuple[str, dict[str, Any]]],
 ) -> None:  # fmt: skip
-    """A7 (PRD 1.42): Finish now asks the JAP helper on the Mac to open the filled form. The
-    helper takes each press once, gets the resume itself through the pipe (the Mac has no
-    copy of live's data folder), and its confirmation screenshot makes the job Applied."""
+    """A7 (PRD 1.43): each computer is added in Settings and gets its own key, shown once.
+    Finish now asks the helper on the computer I pick; the helper calls /api/helper over
+    HTTPS with its key and no session, takes each press once, gets the resume itself, and
+    its confirmation screenshot makes the job Applied. A key never reads another computer's
+    job, and a removed computer's key stops working."""
     import base64
 
+    import api.helper as helper_api
+    from main import app as asgi
+
+    async def instant(_: float) -> None:
+        return None
+
+    monkeypatch.setattr(helper_api, "_wait", instant)
     _fake_form(monkeypatch, FORM, captcha=True)
     app_id = await _prepare(setup["listing"])
-    helper = (await api.get("/api/finish-helper")).json()
-    assert helper == {"connected": False, "seen_at": None}
+    assert (await api.get("/api/finish-helpers")).json() == []
+    resp = await api.post("/api/finish-helpers", json={"name": "Lenovo"})
+    assert resp.status_code == 201
+    lenovo = resp.json()
+    assert lenovo["key"].startswith("jap_fh_") and lenovo["connected"] is False
+    assert lenovo["key"] not in str(sql.execute("SELECT * FROM finish_helper").fetchall())
+    mac = (await api.post("/api/finish-helpers", json={"name": "Mac"})).json()
+    listed = (await api.get("/api/finish-helpers")).json()
+    assert [h["name"] for h in listed] == ["Lenovo", "Mac"] and "key" not in listed[0]
 
-    resp = await api.post(f"/api/applications/{app_id}/finish-now")
-    assert resp.status_code == 200
-    assert resp.json()["finish_requested_at"] and resp.json()["finish_opened_at"] is None
-    async with get_sessionmaker()() as session:
-        assert await flow.claim_finish(session) == [app_id]
-        assert await flow.claim_finish(session) == []  # taken once, by one helper
-        exported = await finish.export(session, app_id)
-    app = (await api.get(f"/api/applications/{app_id}")).json()
-    assert app["finish_requested_at"] is None and app["finish_opened_at"]
-    assert base64.b64decode(exported["files"]["resume"]["content"]) == b"%PDF-1.4 resume"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=asgi), base_url="http://test"
+    ) as pc:  # a computer's helper: no session, only its key
 
-    # A press the Mac does not take within 15 minutes is dropped, never opened hours later.
-    await api.post(f"/api/applications/{app_id}/finish-now")
-    sql.execute(
-        "UPDATE application SET finish_requested_at = now() - interval '16 minutes' WHERE id = %s",
-        (app_id,),
-    )
-    assert (await api.get(f"/api/applications/{app_id}")).json()["finish_requested_at"] is None
-    async with get_sessionmaker()() as session:
-        assert await flow.claim_finish(session) == []
+        def key(h: dict[str, Any]) -> dict[str, str]:
+            return {"Authorization": f"Bearer {h['key']}", "X-JAP-Platform": "windows"}
 
-    # The helper connected: the heartbeat the watch touches.
-    finish._beat()
-    assert (await api.get("/api/finish-helper")).json()["connected"] is True
+        assert (await pc.post("/api/helper/poll")).status_code == 401
+        me = (await pc.get("/api/helper/me", headers=key(lenovo))).json()
+        assert me["name"] == "Lenovo" and me["open"] == [] and me["ui_url"]
+        bad = {"Authorization": "Bearer jap_fh_nope"}
+        assert (await pc.post("/api/helper/poll", headers=bad)).status_code == 401
+        assert (await pc.get("/api/finish-helpers")).status_code == 401
 
-    async def fake_send(name: str, data: dict[str, Any] | None = None) -> None:
-        events.append((name, data or {}))
+        resp = await api.post(
+            f"/api/applications/{app_id}/finish-now", json={"helper_id": lenovo["id"]}
+        )
+        assert resp.status_code == 200 and resp.json()["finish_helper_id"] == lenovo["id"]
+        assert resp.json()["finish_requested_at"] and resp.json()["finish_opened_at"] is None
+        # Meant for the Lenovo: the Mac's helper does not take it.
+        assert (await pc.post("/api/helper/poll", headers=key(mac))).json()["open"] == []
+        polled = (await pc.post("/api/helper/poll", headers=key(lenovo))).json()
+        assert [j["id"] for j in polled["open"]] == [app_id] and polled["open"][0]["company"]
+        assert polled["name"] == "Lenovo"
+        assert (await pc.post("/api/helper/poll", headers=key(lenovo))).json()["open"] == []
+        seen = {h["name"]: h for h in (await api.get("/api/finish-helpers")).json()}
+        assert seen["Lenovo"]["connected"] and seen["Lenovo"]["platform"] == "windows"
 
-    monkeypatch.setattr(finish, "send", fake_send)
-    png = base64.b64encode(b"\x89PNG\r\n\x1a\nconfirmation").decode()
-    assert finish.save_shot(app_id, "not base64!") is None
-    shot = finish.save_shot(app_id, png)
-    assert shot is not None and shot.endswith(f"{app_id}-finished.png")
-    async with get_sessionmaker()() as session:
-        await finish.done(session, app_id, finish._relative(shot))
-    app = (await api.get(f"/api/applications/{app_id}")).json()
-    assert app["status"] == "applied" and app["has_screenshot"]
-    assert events[-1] == ("application/submitted", {"application_id": app_id})
-    assert (await api.post(f"/api/applications/{app_id}/finish-now")).status_code == 409
+        form = f"/api/helper/applications/{app_id}/form"
+        assert (await pc.get(form, headers=key(mac))).status_code == 404
+        exported = (await pc.get(form, headers=key(lenovo))).json()
+        assert base64.b64decode(exported["files"]["resume"]["content"]) == b"%PDF-1.4 resume"
+        assert exported["answers"]["email"] == "asha.rao@example.com"
+        app = (await api.get(f"/api/applications/{app_id}")).json()
+        assert app["finish_requested_at"] is None and app["finish_opened_at"]
 
+        # A press for any computer goes to the first helper that asks.
+        await api.post(f"/api/applications/{app_id}/finish-now")
+        polled = (await pc.post("/api/helper/poll", headers=key(mac))).json()
+        assert [j["id"] for j in polled["open"]] == [app_id]
+        assert (await pc.get(form, headers=key(lenovo))).status_code == 404
 
-async def test_the_helper_watch_prints_each_press_once(
-    setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch, api: httpx.AsyncClient,
-    capsys: pytest.CaptureFixture[str],
-) -> None:  # fmt: skip
-    """The container side of the helper (A7): one JSON line per press, with the job's
-    company and title for the Mac's notification, and the heartbeat touched."""
-    _fake_form(monkeypatch, FORM, captcha=True)
-    app_id = await _prepare(setup["listing"])
-    await api.post(f"/api/applications/{app_id}/finish-now")
+        # A press no computer takes within 15 minutes is dropped, never opened hours later.
+        await api.post(f"/api/applications/{app_id}/finish-now", json={"helper_id": mac["id"]})
+        sql.execute(
+            "UPDATE application SET finish_requested_at = now() - interval '16 minutes' "
+            "WHERE id = %s",
+            (app_id,),
+        )
+        assert (await api.get(f"/api/applications/{app_id}")).json()["finish_requested_at"] is None
+        assert (await pc.post("/api/helper/poll", headers=key(mac))).json()["open"] == []
 
-    class Stop(Exception):
-        pass
+        await api.post(f"/api/applications/{app_id}/finish-now", json={"helper_id": mac["id"]})
+        await pc.post("/api/helper/poll", headers=key(mac))
+        done = f"/api/helper/applications/{app_id}/done"
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\nconfirmation").decode()
+        assert finish.save_shot(app_id, "not base64!") is None
+        bad_done = await pc.post(done, headers=key(lenovo), json={"screenshot_png_base64": png})
+        assert bad_done.status_code == 404
+        ok = await pc.post(done, headers=key(mac), json={"screenshot_png_base64": png})
+        assert ok.status_code == 204
+        app = (await api.get(f"/api/applications/{app_id}")).json()
+        assert app["status"] == "applied" and app["has_screenshot"]
+        assert events[-1] == ("application/submitted", {"application_id": app_id})
+        assert (await api.post(f"/api/applications/{app_id}/finish-now")).status_code == 409
 
-    async def one_round(_: float) -> None:
-        raise Stop
-
-    monkeypatch.setattr(finish, "_wait", one_round)
-    with pytest.raises(Stop):
-        await finish.watch()
-    line = json.loads(capsys.readouterr().out.strip())
-    assert line["open"] == app_id and line["title"] and line["company"]
-    assert finish.helper_seen() is not None
+        # Removing a computer ends its key at once.
+        assert (await api.delete(f"/api/finish-helpers/{mac['id']}")).status_code == 204
+        assert (await pc.post("/api/helper/poll", headers=key(mac))).status_code == 401
+        gone = await api.post(
+            f"/api/applications/{app_id}/finish-now", json={"helper_id": mac["id"]}
+        )
+        assert gone.status_code == 404
 
 
 async def test_a_puzzle_is_emailed_once_and_reminded_once(
