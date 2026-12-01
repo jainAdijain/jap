@@ -6,6 +6,11 @@ over IMAP with the same login: only emails from the job site that arrived after 
 pressed, polled for up to 3 minutes. The code is returned to the browser and never stored,
 logged or sent to a model.
 
+The mailbox is shared with public JAP, whose testers forward their codes to plus addresses of
+it (jap+<token>@...). Those codes are someone else's, so an email addressed to a plus address
+of this mailbox is never read here, however new it is. Aditya's own forward goes to the bare
+address and still counts.
+
 `python -m pipeline.apply.security_code` (make code-mail-check) logs in once and says how
 many emails from Greenhouse the inbox holds, to check the forwarding.
 """
@@ -27,6 +32,8 @@ POLL_S = 10
 # The mail server's clock and ours may differ a little.
 SKEW = timedelta(seconds=60)
 SENDERS = {"greenhouse": re.compile(r"greenhouse", re.I)}
+# Where a forward names who it was for: the envelope headers first, then the visible ones.
+TO_HEADERS = ("Delivered-To", "X-Forwarded-To", "X-Original-To", "Envelope-To", "To", "Cc")
 
 GetCode = Callable[[datetime, int], Awaitable[str | None]]
 
@@ -72,6 +79,17 @@ def _from_site(msg: Message, site: str) -> bool:
     return bool(pattern.search(head))
 
 
+def _for_someone_else(msg: Message, mailbox: str) -> bool:
+    """True when the email went to a plus address of this mailbox (jap+<token>@...): a public
+    JAP tester's code, which this app must never take."""
+    local, _, domain = mailbox.partition("@")
+    if not local or not domain:
+        return False
+    plus = re.compile(rf"(?<![\w.+-]){re.escape(local)}\+[^@\s<>,]+@{re.escape(domain)}\b", re.I)
+    where = " ".join(str(v) for h in TO_HEADERS for v in msg.get_all(h, []))
+    return bool(plus.search(where))
+
+
 def _arrived(msg: Message) -> datetime | None:
     try:
         when = parsedate_to_datetime(str(msg.get("Date", "")))
@@ -98,7 +116,8 @@ def _connect() -> imaplib.IMAP4:
 
 def fetch_code(site: str, since: datetime, length: int) -> str | None:
     """One look at the inbox: the code in the newest email from the site that arrived
-    after `since`, or None."""
+    after `since` and was not sent to a plus address of this mailbox, or None."""
+    mailbox = get_settings().email_from
     box = _connect()
     try:
         box.select("INBOX", readonly=True)
@@ -113,6 +132,8 @@ def fetch_code(site: str, since: datetime, length: int) -> str | None:
             msg = email.message_from_bytes(raw)
             when = _arrived(msg)
             if when is None or when < since - SKEW or not _from_site(msg, site):
+                continue
+            if _for_someone_else(msg, mailbox):
                 continue
             code = code_in(_text(msg), length)
             if code:
