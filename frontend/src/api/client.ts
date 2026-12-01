@@ -332,6 +332,11 @@ export type Application = {
 }
 // A computer that finishes puzzle jobs (A7, PRD 1.43); its key is shown only when added
 export type FinishHelper = { id: string; name: string; platform: string | null; connected: boolean; last_seen_at: string | null; created_at: string }
+// Finish now inside JAP (A7, PRD 1.44): the job's filled form, live in its panel
+export type LiveState = 'none' | 'loading' | 'ready' | 'sent' | 'closed' | 'failed'
+export type Live = { state: LiveState; message: string; width: number; height: number; seq: number }
+export type LiveInput = { kind: 'down' | 'move' | 'up' | 'wheel' | 'key' | 'text'; x?: number; y?: number; dx?: number; dy?: number; key?: string; text?: string }
+export type LiveFrame = { image: Blob | null; seq: number; state: LiveState }
 export type FinishHelperAdded = FinishHelper & { key: string; api_url: string }
 export type ListingDetail = ListingRow & {
   skills: string[]
@@ -497,6 +502,19 @@ export const api = {
   // Finish now (A7): the JAP helper on the chosen computer (none: any) opens the filled form
   finishNow: (appId: string, helperId: string | null) => request<Application>(`/api/applications/${appId}/finish-now`, json('POST', { helper_id: helperId })),
   finishHelpers: () => request<FinishHelper[]>('/api/finish-helpers'),
+  liveStart: (appId: string) => request<Live>(`/api/applications/${appId}/live`, json('POST', {})),
+  liveStatus: (appId: string) => request<Live>(`/api/applications/${appId}/live`),
+  liveStop: (appId: string) => request<Live>(`/api/applications/${appId}/live`, { method: 'DELETE' }),
+  liveInput: (appId: string, ev: LiveInput) => request<void>(`/api/applications/${appId}/live/input`, json('POST', ev)),
+  // The newest picture of the form, once one is newer than `after` (the server waits up to 5 s)
+  liveFrame: async (appId: string, after: number): Promise<LiveFrame> => {
+    const resp = await fetch(`${API_URL}/api/applications/${appId}/live/frame?after=${after}`, { credentials: 'include' })
+    if (resp.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT))
+    if (!resp.ok) throw new ApiError(resp.status, 'error', `API answered ${resp.status}`)
+    const state = (resp.headers.get('X-Live-State') ?? 'none') as LiveState
+    const seq = Number(resp.headers.get('X-Live-Seq') ?? after)
+    return { image: resp.status === 200 ? await resp.blob() : null, seq, state }
+  },
   addFinishHelper: (name: string) => request<FinishHelperAdded>('/api/finish-helpers', json('POST', { name })),
   removeFinishHelper: (id: string) => request<void>(`/api/finish-helpers/${id}`, { method: 'DELETE' }),
   retry: (appId: string, checked = false) =>

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -86,6 +87,28 @@ class ApplicationOut(BaseModel):
     finish_requested_at: datetime | None = None
     finish_opened_at: datetime | None = None
     finish_helper_id: UUID | None = None
+
+
+class LiveOut(BaseModel):
+    """Finish now inside JAP (A7, PRD 1.44): the state of the job's live form."""
+
+    state: Literal["none", "loading", "ready", "sent", "closed", "failed"]
+    message: str
+    width: int
+    height: int
+    seq: int
+
+
+class LiveInput(BaseModel):
+    """One pointer, wheel or key event from the panel, in the page's own pixels."""
+
+    kind: Literal["down", "move", "up", "wheel", "key", "text"]
+    x: float = 0
+    y: float = 0
+    dx: float = 0
+    dy: float = 0
+    key: str = Field(default="", max_length=20)
+    text: str = Field(default="", max_length=500)
 
 
 class FinishNowIn(BaseModel):

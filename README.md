@@ -1,6 +1,6 @@
 # JAP: Job Application Pipeline
 
-**Version 0.38.1 (Security codes forwarded to public JAP testers are left alone), 1 Dec 2026.**
+**Version 0.39.0 (Finish now inside JAP: solve a puzzle job's form in its panel, nothing to set up), 1 Dec 2026.**
 
 JAP watches the public job boards of the companies you pick (Greenhouse, Lever and Ashby),
 lists the jobs that match your profile, and prepares or submits applications for you to review.
@@ -263,14 +263,21 @@ still empty, a choice showing another answer than JAP's, or a CAPTCHA that has a
 it before Submit with the reason, so nothing half-filled is sent.
 
 **Finish yourself: puzzle.** The job panel says the form has a puzzle and nothing was sent.
-Press **Finish now** (PRD 1.43, A7): within a few seconds the same form opens in a visible
-Chromium window on one of your computers, filled in with your answers and resume by the same
-code JAP submits with, with a notification on macOS and Linux. Solve the puzzle and press
-Submit there; the helper waits up to 20 minutes for the page to confirm, sends a screenshot
-back, and JAP marks the job **Applied** and sends the usual email. The panel names the
-computer while the form is opening and once it is open (**Open it again** opens it once
-more). If you send it another way, press **I sent it**. A puzzle that only shows after Submit
-holds the form, so it counts as not sent and becomes Finish yourself too.
+Press **Finish now** (PRD 1.44, A7): within a few seconds the same form, filled in with your
+answers and resume by the same code JAP submits with, shows live in the job panel. It runs in
+Chromium on JAP's own server (`pipeline/apply/live.py`); the panel shows a picture of it a few
+times a second and sends your clicks, drags, wheel and keys back (on a phone, tap, and use
+Scroll and Type under the form). Solve the puzzle and press Submit there. JAP waits up to 20
+minutes for the page to confirm, keeps a screenshot, marks the job **Applied** and sends the
+usual email. Nothing needs setting up, and it works from any computer or the phone. The
+browser closes when you press Stop, when the panel has not been watching it for 90 seconds,
+or after 20 minutes, and the job stays at Finish yourself. At most two run at once. If you
+send it another way, press **I sent it**. A puzzle that only shows after Submit holds the
+form, so it counts as not sent and becomes Finish yourself too.
+
+Some puzzle providers trust a server less than a home connection. For an employer whose
+puzzle refuses to work inside JAP, the panel offers **Open on my computer**, which uses the
+optional JAP helper below (PRD 1.43).
 
 Each computer that finishes puzzle jobs, on macOS, Windows or Linux, is added once in
 **Settings, Computers that finish puzzle jobs**. JAP makes it a key, shows it once inside one
@@ -285,7 +292,7 @@ The helper asks live for work over HTTPS with its key (`/api/helper`), so the co
 no ssh, Docker or copy of live's data; the resume and cover letter come with the form and sit
 in a temporary folder only while the window is open.
 
-Finish now opens the form on the computer you press it on. From a browser that is on none of
+Open on my computer opens the form on the computer you press it on. From a browser that is on none of
 them (the phone, say) it goes to the only connected computer, or the panel asks which one.
 Settings shows which computers are connected; a press waits at most 15 minutes for its
 computer, so a window never opens hours later. **Remove** a computer there and its key stops
@@ -1012,6 +1019,7 @@ data/               gitignored: resumes, screenshots, cover letters, backups
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.39.0 | 1 Dec 2026 | Finish now inside JAP (PRD 1.44, A7). Finish now no longer needs a computer set up: `POST /api/applications/{id}/live` opens the job's filled form in Chromium on JAP's server (`pipeline/apply/live.py`, in the app process, full Chromium channel), `GET .../live/frame?after=<n>` hands the panel its newest JPEG (waiting up to 5 s), `POST .../live/input` passes pointer down/move/up, wheel, keys and text, and `DELETE .../live` stops it. The panel (`LiveForm`) shows it, with Scroll, Type and Stop for phones; on the confirmation JAP keeps a screenshot and the job is Applied. A browser closes after 90 s unwatched or 20 minutes, at most two at once. The JAP helper from 0.38.0 stays as the optional Open on my computer, and Settings says so |
 | 0.38.1 | 1 Dec 2026 | Security codes (PRD A5): the JAP mailbox is shared with public JAP, whose testers forward their Greenhouse codes to plus addresses of it (`jap+<token>@…`). An email whose `Delivered-To`, `X-Forwarded-To`, `X-Original-To`, `Envelope-To`, `To` or `Cc` names a plus address of this mailbox is now skipped, however new it is, so JAP never types a tester's code into its own form. Codes forwarded to the bare address work as before |
 | 0.38.0 | 30 Nov 2026 | Finish now on any computer (PRD 1.43, A7). Each computer that finishes puzzle jobs, on macOS, Windows or Linux, is added in Settings, **Computers that finish puzzle jobs** (`GET`/`POST`/`DELETE /api/finish-helpers`): JAP makes it a key (`jap_fh_…`, shown once, only its SHA-256 kept). The helper (`infra/scripts/finish.py --setup URL KEY`, then `--run`, `--status`, `--remove`) calls `/api/helper/me`, `/poll` (a 25 s long poll), `/applications/{id}/form` and `/done` over HTTPS with `Authorization: Bearer`, the only routes besides health and sign-in without a session; a key reads only the jobs its computer took. It starts at sign-in through a LaunchAgent, the Windows Startup folder or `~/.config/autostart`, and replaces the 1.42 launchd job (`finish-helper.sh` and the container's `watch` are gone). Setup opens JAP once with `?finish-helper=<id>`, so that browser knows its computer; `POST /api/applications/{id}/finish-now` takes `helper_id`, and the panel opens the form on this computer, else the only connected one, else the one picked, and names it. Panel, alert email and reason no longer say Mac. Migration 0019 adds `finish_helper` and `application.finish_helper_id`; `GET /api/finish-helper` is removed |
 | 0.37.0 | 30 Nov 2026 | Finish now and the puzzle alert (PRD 1.42, A7, A8). The panel of a Finish yourself: puzzle job has **Finish now** instead of Copy the finish command: `POST /api/applications/{id}/finish-now` records the press, and the JAP helper on the Mac (`infra/scripts/finish.py --watch`, kept running by launchd through `infra/scripts/finish-helper.sh`; `make finish-helper`, `finish-helper-off`, `finish-helper-status`, `finish-watch`) holds one `python -m pipeline.apply.finish watch` open in the app container, takes each press once, and opens the filled form with a notification. `GET /api/finish-helper` tells the panel whether the helper is connected (a heartbeat file the watch touches); a press not taken in 15 minutes is dropped. `export` now carries the resume and letter themselves, and the confirmation screenshot goes back through the pipe, so finishing works with live on the VM (before, `make finish` expected `data-live/` on the Mac). New `notify-puzzle` function: an email when a job starts waiting on a puzzle and one reminder after `JAP_PUZZLE_REMIND_HOURS` (24). Migration 0018 adds four columns to `application` |

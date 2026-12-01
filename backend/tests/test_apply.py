@@ -396,6 +396,76 @@ async def test_a_puzzle_is_finish_yourself(
     assert (await api.post(f"/api/applications/{app_id}/finished")).status_code == 409
 
 
+PUZZLE_PAGE = """<!doctype html><html><body><h1>Apply</h1><form onsubmit="return false">
+<input name="first"><input name="last"><input name="email" type="email">
+<input name="resume" type="file"><input name="linkedin">
+<select name="hear"><option></option><option>LinkedIn</option><option>Friend</option></select>
+<div class="g-recaptcha">I'm not a robot</div>
+<button id="send" style="margin-top:40px;width:200px;height:60px"
+ onclick="document.body.innerHTML='<h1>Thank you for applying!</h1>'">Submit</button>
+</form></body></html>"""
+
+
+async def test_finish_now_inside_jap_shows_the_form_and_sends_on_my_click(
+    setup: dict[str, Any], sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch,
+    api: httpx.AsyncClient, events: list[tuple[str, dict[str, Any]]],
+) -> None:  # fmt: skip
+    """A7 (PRD 1.44): Finish now opens the filled form in a browser on JAP's server and the
+    panel shows it live, with no computer set up. My click on its Submit button goes to
+    that browser; JAP sees the confirmation, keeps a screenshot and the job is Applied."""
+    import asyncio
+
+    from pipeline.apply import live
+
+    _fake_form(monkeypatch, FORM, captcha=True)
+    app_id = await _prepare(setup["listing"])
+    page_file = setup["data"] / "puzzle.html"
+    page_file.write_text(PUZZLE_PAGE)
+    sql.execute(
+        "UPDATE application SET jd_snapshot = jd_snapshot || jsonb_build_object('apply_url', "
+        "%s::text) WHERE id = %s",
+        (page_file.as_uri(), app_id),
+    )
+    url = f"/api/applications/{app_id}/live"
+    assert (await api.get(url)).json()["state"] == "none"
+    monkeypatch.setattr(live, "MAX_LIVE", 0)
+    assert (await api.post(url)).json()["error"]["code"] == "busy"
+    monkeypatch.setattr(live, "MAX_LIVE", 2)
+
+    started = (await api.post(url)).json()
+    assert started["state"] in ("loading", "ready") and started["width"] == live.WIDTH
+    for _ in range(150):
+        if (await api.get(url)).json()["state"] != "loading":
+            break
+        await asyncio.sleep(0.2)
+    state = (await api.get(url)).json()
+    assert state["state"] == "ready", state
+    shot = await api.get(f"{url}/frame", params={"after": 0})
+    assert shot.status_code == 200 and shot.content[:2] == b"\xff\xd8"
+    assert int(shot.headers["X-Live-Seq"]) >= 1
+    page = live.LIVE[app_id].page
+    assert page is not None
+    assert await page.input_value('[name="email"]') == "asha.rao@example.com"
+
+    box = await page.locator("#send").bounding_box()
+    assert box is not None
+    x, y = box["x"] + 20, box["y"] + 20
+    for kind in ("down", "up"):
+        assert (
+            await api.post(f"{url}/input", json={"kind": kind, "x": x, "y": y})
+        ).status_code == 204
+    for _ in range(50):
+        if (await api.get(url)).json()["state"] == "sent":
+            break
+        await asyncio.sleep(0.2)
+    assert (await api.get(url)).json()["state"] == "sent"
+    app = (await api.get(f"/api/applications/{app_id}")).json()
+    assert app["status"] == "applied" and app["has_screenshot"]
+    assert events[-1] == ("application/submitted", {"application_id": app_id})
+    assert (await api.post(url)).status_code == 409  # Applied: nothing to finish
+    assert (await api.post(f"{url}/input", json={"kind": "down"})).status_code == 409
+
+
 async def test_finish_now_opens_the_form_on_the_computer_i_pick(
     setup: dict[str, Any], sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch,
     api: httpx.AsyncClient, events: list[tuple[str, dict[str, Any]]],
