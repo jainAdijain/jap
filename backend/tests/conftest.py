@@ -109,6 +109,7 @@ def events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
         "api.applications",
         "api.ops",
         "api.helper",
+        "pipeline.apply.live",
     ):
         monkeypatch.setattr(f"{mod}.send", fake_send)
     return sent

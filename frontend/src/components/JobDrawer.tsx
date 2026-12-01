@@ -4,6 +4,7 @@ import { api, type Application, type CoverLetter, type FinishHelper, type FormFi
 import { atsLabel, errorText, plural, shortDate, STATUS, when, workModeLabel } from '../format'
 import { useApp } from '../appContext'
 import { thisComputer } from '../thisComputer'
+import LiveForm from './LiveForm'
 
 type Props = {
   id: string
@@ -301,6 +302,7 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
   const [queued, setQueued] = useState(false)
   const [computers, setComputers] = useState<FinishHelper[] | null>(null)
   const [pickedComputer, setPickedComputer] = useState<string | null>(null)
+  const [inJap, setInJap] = useState(false)
   const closeRef = useRef<HTMLButtonElement>(null)
 
   const load = useCallback(() => api.listing(id).then(setListing, (err) => setError(errorText(err))), [id])
@@ -350,6 +352,17 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
       clearInterval(t)
     }
   }, [puzzle, finishing, load])
+  // Finish now inside JAP (A7, PRD 1.44): show the live form again if it is still open.
+  const appId = app?.id
+  useEffect(() => {
+    setInJap(false)
+    if (!puzzle || !appId) return
+    let stop = false
+    void api.liveStatus(appId).then((l) => !stop && ['loading', 'ready'].includes(l.state) && setInJap(true), () => undefined)
+    return () => {
+      stop = true
+    }
+  }, [puzzle, appId])
 
   const act = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true)
@@ -422,9 +435,10 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
       )
     } else if (live?.status === 'needs_input' && live.pending.length > 0 && live.pending.every((q) => q.finish)) {
       // Finish yourself: puzzle (JAP-11). JAP filled the form and stopped before Submit; it
-      // never solves a CAPTCHA. Finish now asks the JAP helper on one of my computers to open
-      // the filled form in a browser window there (A7, PRD 1.43): the computer this browser
-      // is on, else the only one connected, else the one I pick. make finish still works.
+      // never solves a CAPTCHA. Finish now opens the filled form right here, live, from a
+      // browser on JAP's server, with nothing to set up (A7, PRD 1.44); I solve the puzzle and
+      // press Submit in the panel. Open on my computer is the optional fallback through the
+      // JAP helper (PRD 1.43) for a puzzle that refuses a server. make finish still works.
       const asked = Boolean(live.finish_requested_at)
       const opened = !asked && Boolean(live.finish_opened_at)
       const all = computers ?? []
@@ -434,23 +448,15 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
       const target = here ?? choices.find((c) => c.id === pickedComputer) ?? choices[0] ?? null
       const meant = all.find((c) => c.id === live.finish_helper_id)
       const on = (c: FinishHelper | null | undefined) => (c ? c.name : 'your computer')
-      const none = computers !== null && all.length === 0
       const off = target !== null && !target.connected
+      const helperBusy = asked || opened
       actions = (
         <>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busy || asked || none}
-            onClick={() =>
-              void act(
-                () => api.finishNow(live.id, target?.id ?? null),
-                off ? `Waiting for ${on(target)}. Turn it on, with the JAP helper, to open it.` : `Opening the form on ${on(target)}.`,
-              )
-            }
-          >
-            {asked ? `Opening on ${on(meant)}…` : opened ? 'Open it again' : 'Finish now'}
-          </button>
+          {!inJap && (
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => setInJap(true)}>
+              Finish now
+            </button>
+          )}
           <button type="button" disabled={busy} onClick={() => void act(() => api.finished(live.id), 'Marked as sent.')}>
             I sent it
           </button>
@@ -465,6 +471,28 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
           <div className="note-box warn">
             <b>Finish yourself: puzzle.</b> This form has a picture puzzle (CAPTCHA), which JAP never solves. JAP filled in everything else and stopped before Submit, so nothing has been sent.
           </div>
+          {inJap ? (
+            <LiveForm
+              appId={live.id}
+              onEnd={(state, message) => {
+                if (state === 'sent') {
+                  toast('Sent. JAP saw the confirmation.')
+                  void load()
+                } else {
+                  toast({ text: message, bad: state === 'failed' })
+                  setInJap(false)
+                }
+              }}
+            />
+          ) : (
+            <Sec title="Finish it here">
+              <ol className="help">
+                <li>Press Finish now. The form opens right here, filled in with your answers and resume.</li>
+                <li>Solve the puzzle and press Submit on it, here in this panel. On a phone, tap; use Scroll and Type below the form when needed.</li>
+                <li>JAP sees the confirmation, keeps a screenshot and marks the job Sent. If you sent it another way, press I sent it.</li>
+              </ol>
+            </Sec>
+          )}
           {opened ? (
             <div className="note-box" role="status">
               The form is open on {on(meant)}, filled in. Solve the puzzle and press Submit in that window. JAP marks the job Sent when the page confirms it.
@@ -476,17 +504,16 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
                 : `Opening the form on ${on(meant)}…`}
             </div>
           ) : null}
-          <Sec title="Finish it on your computer">
-            {none ? (
-              <p className="help">
-                Finish now opens the form on one of your computers, and none is added yet. Add the one you use in <a href="#settings">Settings, Computers that finish puzzle jobs</a>: it takes one command there, on Mac, Windows or Linux.
-              </p>
-            ) : (
-              <>
-                {!here && choices.length > 1 && !asked && (
-                  <label className="inline">
-                    Open it on
-                    <select value={target?.id ?? ''} onChange={(e) => setPickedComputer(e.target.value)} style={{ width: 'auto' }}>
+          {!inJap && (
+            <Sec title="If the puzzle won't work here">
+              {all.length === 0 ? (
+                <p className="help">
+                  Some puzzles trust a server less than a home connection. If this one refuses here, use the Open job page link and press I sent it after, or add your computer in <a href="#settings">Settings, Computers that finish puzzle jobs</a> to open the filled form there.
+                </p>
+              ) : (
+                <div className="inline">
+                  {!here && choices.length > 1 && !helperBusy && (
+                    <select aria-label="Computer" value={target?.id ?? ''} onChange={(e) => setPickedComputer(e.target.value)} style={{ width: 'auto' }}>
                       {choices.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
@@ -494,21 +521,23 @@ export default function JobDrawer({ id, onClose, onOpen, onApply }: Props) {
                         </option>
                       ))}
                     </select>
-                  </label>
-                )}
-                <ol className="help">
-                  <li>Press Finish now. The form opens in a browser window on {on(target)}, filled in with your answers and resume.</li>
-                  <li>Solve the puzzle and press Submit in that window.</li>
-                  <li>JAP sees the confirmation, keeps a screenshot and marks the job Sent. If you sent it another way, press I sent it.</li>
-                </ol>
-                {off && !asked && (
-                  <p className="help">
-                    The JAP helper on {on(target)} is not connected, so Finish now will wait for it: turn the computer on, or see <a href="#settings">Settings, Computers that finish puzzle jobs</a>.
-                  </p>
-                )}
-              </>
-            )}
-          </Sec>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy || asked}
+                    onClick={() =>
+                      void act(
+                        () => api.finishNow(live.id, target?.id ?? null),
+                        off ? `Waiting for ${on(target)}. Turn it on, with the JAP helper, to open it.` : `Opening the form on ${on(target)}.`,
+                      )
+                    }
+                  >
+                    {asked ? `Opening on ${on(meant)}…` : `Open on ${on(target)}`}
+                  </button>
+                </div>
+              )}
+            </Sec>
+          )}
           {common}
           <Description listing={listing} />
         </>

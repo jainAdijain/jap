@@ -109,7 +109,7 @@ export default function ComputersSection() {
     <div className="sec">
       <div className="sec-l">
         <h2>Computers that finish puzzle jobs</h2>
-        <p>JAP never solves a picture puzzle (CAPTCHA). Finish now opens the filled form on one of these computers, for you to solve the puzzle and press Submit. Mac, Windows or Linux.</p>
+        <p>Optional. Finish now shows a puzzle job's filled form right in its panel, with nothing to set up. For a puzzle that won't work there, Open on my computer opens the form on one of these instead. Mac, Windows or Linux.</p>
       </div>
       <div className="sec-r">
         {list && list.length > 0 && (
@@ -145,7 +145,7 @@ export default function ComputersSection() {
             ))}
           </div>
         )}
-        {list && list.length === 0 && !added && <p className="muted">No computers yet. Add the one you usually apply from, then any other you use.</p>}
+        {list && list.length === 0 && !added && <p className="muted">No computers added. You only need one if a puzzle won't work inside JAP.</p>}
         {added ? (
           <Added added={added} onDone={() => setAdded(null)} />
         ) : adding ? (

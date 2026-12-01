@@ -16,6 +16,7 @@ from api import (
     helper,
     insights,
     listings,
+    live_finish,
     ops,
     postings,
     profile,
@@ -34,7 +35,7 @@ settings = get_settings()
 setup_logging()
 setup_sentry()
 
-app = FastAPI(title="JAP", version="0.38.1")
+app = FastAPI(title="JAP", version="0.39.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -54,7 +55,7 @@ app.include_router(helper.router, prefix="/api")
 # Everything else needs a signed-in session (PRD S6, S7).
 for module in (
     profile, resumes, boards, answers, runs, postings, listings, duplicates, applications, ops,
-    insights, finish_helpers,
+    insights, finish_helpers, live_finish,
 ):  # fmt: skip
     app.include_router(module.router, prefix="/api", dependencies=[Depends(current_user)])
 
