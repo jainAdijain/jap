@@ -19,10 +19,19 @@ BODY = (
 )
 
 
-def _mail(sender: str, at: datetime, body: str, subject: str = "Security code") -> bytes:
+def _mail(
+    sender: str,
+    at: datetime,
+    body: str,
+    subject: str = "Security code",
+    to: str = "jap-admin@example.com",
+    delivered_to: str | None = None,
+) -> bytes:
     msg = EmailMessage()
     msg["From"] = sender
-    msg["To"] = "jap-admin@example.com"
+    msg["To"] = to
+    if delivered_to:
+        msg["Delivered-To"] = delivered_to
     msg["Subject"] = subject
     msg["Date"] = format_datetime(at)
     msg.set_content(body)
@@ -83,6 +92,30 @@ def test_only_greenhouse_emails_after_submit_count(mailbox: type[FakeImap]) -> N
     ]  # fmt: skip
     assert sc.fetch_code("greenhouse", PRESSED, 8) == "Ab3dE5fG"
     assert mailbox.logins == [("jap-admin@example.com", "secret")]
+
+
+def test_a_public_jap_testers_code_is_never_taken(mailbox: type[FakeImap]) -> None:
+    gh = "Greenhouse <no-reply@us.greenhouse-mail.io>"
+    mailbox.mails = [
+        _mail(gh, PRESSED + timedelta(seconds=20), BODY),
+        # Newer, but forwarded to public JAP testers' plus addresses of the same mailbox.
+        _mail(gh, PRESSED + timedelta(seconds=40), BODY.replace("Ab3dE5fG", "T3st3rAa"),
+              to="tester@gmail.com", delivered_to="jap-admin+k7Qx2@example.com"),
+        _mail(gh, PRESSED + timedelta(seconds=50), BODY.replace("Ab3dE5fG", "T3st3rBb"),
+              to="Tester <JAP-ADMIN+zz9@Example.com>"),
+    ]  # fmt: skip
+    assert sc.fetch_code("greenhouse", PRESSED, 8) == "Ab3dE5fG"
+    # Only testers' codes waiting: none is ours.
+    mailbox.mails = mailbox.mails[1:]
+    assert sc.fetch_code("greenhouse", PRESSED, 8) is None
+
+
+def test_a_forward_to_the_bare_address_still_counts(mailbox: type[FakeImap]) -> None:
+    mailbox.mails = [
+        _mail("no-reply@greenhouse.io", PRESSED + timedelta(seconds=5), BODY,
+              to="aditya@gmail.com", delivered_to="jap-admin@example.com"),
+    ]  # fmt: skip
+    assert sc.fetch_code("greenhouse", PRESSED, 8) == "Ab3dE5fG"
 
 
 def test_an_old_code_is_never_used(mailbox: type[FakeImap]) -> None:

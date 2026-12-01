@@ -1,6 +1,6 @@
 # JAP: Job Application Pipeline
 
-**Version 0.38.0 (Finish now on any computer: Mac, Windows or Linux, added in Settings), 30 Nov 2026.**
+**Version 0.38.1 (Security codes forwarded to public JAP testers are left alone), 1 Dec 2026.**
 
 JAP watches the public job boards of the companies you pick (Greenhouse, Lever and Ashby),
 lists the jobs that match your profile, and prepares or submits applications for you to review.
@@ -853,6 +853,8 @@ and presses Submit once more. Set it up once:
 
 GoDaddy's IMAP server is the default (`IMAP_HOST=imap.secureserver.net`, 993, SSL); for Gmail
 use `IMAP_HOST=imap.gmail.com`. JAP uses only Greenhouse emails that arrive after its Submit,
+and skips any sent to a plus address of its mailbox (`jap+<token>@…`): public JAP shares the
+mailbox and its testers' codes arrive that way, so forward yours to the bare address. It
 waits up to 3 minutes, and never stores the code or sends it to a model. No code in time: nothing
 was sent and the job becomes Apply yourself.
 
@@ -1010,6 +1012,7 @@ data/               gitignored: resumes, screenshots, cover letters, backups
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.38.1 | 1 Dec 2026 | Security codes (PRD A5): the JAP mailbox is shared with public JAP, whose testers forward their Greenhouse codes to plus addresses of it (`jap+<token>@…`). An email whose `Delivered-To`, `X-Forwarded-To`, `X-Original-To`, `Envelope-To`, `To` or `Cc` names a plus address of this mailbox is now skipped, however new it is, so JAP never types a tester's code into its own form. Codes forwarded to the bare address work as before |
 | 0.38.0 | 30 Nov 2026 | Finish now on any computer (PRD 1.43, A7). Each computer that finishes puzzle jobs, on macOS, Windows or Linux, is added in Settings, **Computers that finish puzzle jobs** (`GET`/`POST`/`DELETE /api/finish-helpers`): JAP makes it a key (`jap_fh_…`, shown once, only its SHA-256 kept). The helper (`infra/scripts/finish.py --setup URL KEY`, then `--run`, `--status`, `--remove`) calls `/api/helper/me`, `/poll` (a 25 s long poll), `/applications/{id}/form` and `/done` over HTTPS with `Authorization: Bearer`, the only routes besides health and sign-in without a session; a key reads only the jobs its computer took. It starts at sign-in through a LaunchAgent, the Windows Startup folder or `~/.config/autostart`, and replaces the 1.42 launchd job (`finish-helper.sh` and the container's `watch` are gone). Setup opens JAP once with `?finish-helper=<id>`, so that browser knows its computer; `POST /api/applications/{id}/finish-now` takes `helper_id`, and the panel opens the form on this computer, else the only connected one, else the one picked, and names it. Panel, alert email and reason no longer say Mac. Migration 0019 adds `finish_helper` and `application.finish_helper_id`; `GET /api/finish-helper` is removed |
 | 0.37.0 | 30 Nov 2026 | Finish now and the puzzle alert (PRD 1.42, A7, A8). The panel of a Finish yourself: puzzle job has **Finish now** instead of Copy the finish command: `POST /api/applications/{id}/finish-now` records the press, and the JAP helper on the Mac (`infra/scripts/finish.py --watch`, kept running by launchd through `infra/scripts/finish-helper.sh`; `make finish-helper`, `finish-helper-off`, `finish-helper-status`, `finish-watch`) holds one `python -m pipeline.apply.finish watch` open in the app container, takes each press once, and opens the filled form with a notification. `GET /api/finish-helper` tells the panel whether the helper is connected (a heartbeat file the watch touches); a press not taken in 15 minutes is dropped. `export` now carries the resume and letter themselves, and the confirmation screenshot goes back through the pipe, so finishing works with live on the VM (before, `make finish` expected `data-live/` on the Mac). New `notify-puzzle` function: an email when a job starts waiting on a puzzle and one reminder after `JAP_PUZZLE_REMIND_HOURS` (24). Migration 0018 adds four columns to `application` |
 | 0.36.0 | 26 Nov 2026 | The reader's batch goes in its prompt (PRD 1.41, AH11). New `agent/inline.py`: `prompt` adds `in.json` and every `text/` file it names to the reader's `prompt.md`, `reply` takes the JSON object from the harness's last words into `out.json` (unless the session wrote one). `run.sh` uses both for every reader session and needs `python3` for the reader. Reader prompt 1.2: no tools, the answer as the reply, a placeholder salary is null. Tried on 5 batches Devin had read on 25 and 26 Nov (20 postings, 3 pairs): 5 requests and 87,413 tokens in, not 42 and 768,074; no posting missing, every hash and key right, the 3 pairs decided the same, 159 of 170 fields the same and the other 11 better. `make test-agent`: 112 checks |
