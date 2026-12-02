@@ -110,6 +110,11 @@ p { margin: 0; }
 .runpill.warn { background: var(--you-bg); color: var(--you-fg); }
 .runpill.bad { background: var(--fail-bg); color: var(--fail-fg); }
 .runpill .btn-link { color: inherit; text-decoration: underline; font-weight: 600; }
+.runpill .reading { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.runpill .readbar { width: 72px; height: 6px; appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 18%, transparent); }
+.runpill .readbar::-webkit-progress-bar { background: transparent; }
+.runpill .readbar::-webkit-progress-value { background: currentColor; border-radius: 999px; }
+.runpill .readbar::-moz-progress-bar { background: currentColor; border-radius: 999px; }
 .runpill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 @media (prefers-reduced-motion: no-preference) { .runpill .dot { animation: pulse 1.2s ease-in-out infinite; } }
 .banner { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; border-radius: 8px; padding: 10px 14px; background: var(--you-bg); color: var(--you-fg); font-size: 13px; }

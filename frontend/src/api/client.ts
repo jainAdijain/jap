@@ -157,7 +157,16 @@ export type Run = {
   extracting: number
 }
 
-export type RunState = { last: Run | null; active: Run | null; queued: Run | null }
+/** How far the AI reader has got with the job descriptions (R9). */
+export type Reading = {
+  reader: 'agent' | 'api'
+  to_read: number
+  read: number
+  skipped: number
+  active: boolean
+  last_read_at: string | null
+}
+export type RunState = { last: Run | null; active: Run | null; queued: Run | null; reading?: Reading }
 export type RunRequest = { mode: 'find_only' | 'find_and_apply'; roles?: string[] }
 export type Switches = {
   apply_mode?: Profile['apply_mode']

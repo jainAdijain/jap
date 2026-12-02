@@ -10,6 +10,7 @@ import {
   type ListingPage,
   type ListingRow,
   type ListingStatus,
+  type Reading,
   type SkillsMatch,
   type Run,
   type SortKey,
@@ -141,6 +142,47 @@ function useLeftAt() {
   return leftAt
 }
 
+/** How far the AI reader has got (R9): only the descriptions it will read, as X of Y and a
+ * percentage while it reads, and how many wait for it when it doesn't. Unread jobs outside
+ * my roles are never read (R3), so they are named in the tooltip, not counted here. */
+function ReadingLine({ reading, fallback }: { reading?: Reading; fallback: number }) {
+  if (!reading) return fallback > 0 ? <span>· Reading {plural(fallback, 'job description')}…</span> : null
+  const { to_read: left, read, skipped, active } = reading
+  const outside = skipped > 0 ? `${plural(skipped, 'unread job')} outside your target roles ${skipped === 1 ? 'is' : 'are'} not read.` : ''
+  if (reading.reader === 'api') return left > 0 ? <span>· Reading {plural(left, 'job description')}…</span> : null
+  const total = read + left
+  if (active && left > 0) {
+    const pct = Math.floor((read / total) * 100)
+    return (
+      <span className="reading" data-testid="reading" title={outside || undefined}>
+        · Reading job descriptions: {read} of {total}, {pct}%
+        <progress className="readbar" max={total} value={read} aria-label={`${pct}% of job descriptions read`} />
+      </span>
+    )
+  }
+  const tip = [
+    reading.last_read_at ? `The AI reader last read ${ago(reading.last_read_at)}; it reads after the daily search.` : 'The AI reader reads after the daily search.',
+    outside,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  if (left > 0) {
+    return (
+      <span data-testid="reading" title={tip}>
+        · {plural(left, 'job description')} waiting for the AI reader
+      </span>
+    )
+  }
+  if (read > 0) {
+    return (
+      <span data-testid="reading" title={tip}>
+        · All {plural(read, 'job description')} read
+      </span>
+    )
+  }
+  return null
+}
+
 const MIN_SEARCHING_MS = 3000 // a quick search still shows as searching long enough to be seen
 
 /** The last search line: a pill coloured by the search's state (PRD 1.6, U2). */
@@ -161,7 +203,6 @@ function LastSearch({ onShowNew }: { onShowNew: () => void }) {
     return () => window.clearTimeout(t)
   }, [going, holdUntil])
   const shown = going ?? (holdUntil > Date.now() ? last : undefined)
-  const reading = (shown ?? last)?.extracting ?? 0
   const fresh = (last?.counts.new_listings ?? last?.counts.new ?? 0) > 0
   const tone = shown
     ? 'busy'
@@ -206,7 +247,7 @@ function LastSearch({ onShowNew }: { onShowNew: () => void }) {
         ) : (
           <span>Loading…</span>
         )}
-        {reading > 0 && <span>· Reading {plural(reading, 'job description')}…</span>}
+        <ReadingLine reading={runs?.reading} fallback={(shown ?? last)?.extracting ?? 0} />
         {!shown && !!last?.counts.boards_failed && (
           <span title={last.counts.board_errors?.join('\n')}>· {plural(last.counts.boards_failed, 'company', 'companies')} could not be read</span>
         )}

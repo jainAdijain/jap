@@ -435,6 +435,19 @@ read once your roles take it in. On 20 Nov 2026 that was 239 of 1,531 unread pos
 says `unread` (to be read) and `unread_all` (unread in all); the export says
 `unread_to_read` and `scope`.
 
+**Reading progress on the search line** (PRD 1.45, R9, from v0.40.0). The line under the JAP
+title counts only what the reader will read, never the unread jobs outside your roles. While
+the reader is at work (an export or import in the last 20 minutes) it says "Reading job
+descriptions: 6 of 14, 42%" with a small bar: 6 read since the newest search started, 8 left.
+Otherwise it says "14 job descriptions waiting for the AI reader" (it reads after the daily
+search), or "All 14 job descriptions read". Its tooltip says when the reader last read and how
+many unread jobs are outside your roles. The numbers come from `GET /api/runs/state`, whose
+`reading` gives `to_read`, `read`, `skipped`, `active` and `last_read_at`; `read` adds up the
+reader's imports in `log_event` (`agent.import`), so it needs `JAP_LOG_DB` on. Each run's
+`extracting` is now `to_read`, so the page stops refreshing once the reader is quiet. Before
+this the line said "Reading 743 job descriptions" for every unread posting, in your roles or
+not, and never went down.
+
 The runner starts up to 8 workers, one per shard (`JAP_AGENT_SHARDS`), and asks for 10
 postings a batch (`JAP_AGENT_BATCH`), not the 50 a `make reader-export` by hand gives. It
 starts one worker for each batch of postings to read, so 10 postings take one session and 25
@@ -1012,6 +1025,7 @@ data/               gitignored: resumes, screenshots, cover letters, backups
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.40.0 | 2 Dec 2026 | Reading progress (PRD 1.45, R9). The search line counts only the job descriptions the AI reader will read (your roles, R3) and shows "Reading job descriptions: X of Y, P%" with a bar while it reads, "N job descriptions waiting for the AI reader" when it doesn't, and "All N job descriptions read" when done; unread jobs outside your roles go in the tooltip. `GET /api/runs/state` adds `reading` (`to_read`, `read`, `skipped`, `active`, `last_read_at`): `read` sums the reader's `agent.import` rows since the newest search started, and it counts as active for 20 minutes after an export or import. Runs' `extracting` is now `to_read`, and the page polls on `reading.active` instead, so it no longer refreshes all day for jobs that will never be read. `claude_reader.unread_order()` is shared by the export and the line |
 | 0.38.1 | 1 Dec 2026 | Security codes (PRD A5): the JAP mailbox is shared with public JAP, whose testers forward their Greenhouse codes to plus addresses of it (`jap+<token>@…`). An email whose `Delivered-To`, `X-Forwarded-To`, `X-Original-To`, `Envelope-To`, `To` or `Cc` names a plus address of this mailbox is now skipped, however new it is, so JAP never types a tester's code into its own form. Codes forwarded to the bare address work as before |
 | 0.38.0 | 30 Nov 2026 | Finish now on any computer (PRD 1.43, A7). Each computer that finishes puzzle jobs, on macOS, Windows or Linux, is added in Settings, **Computers that finish puzzle jobs** (`GET`/`POST`/`DELETE /api/finish-helpers`): JAP makes it a key (`jap_fh_…`, shown once, only its SHA-256 kept). The helper (`infra/scripts/finish.py --setup URL KEY`, then `--run`, `--status`, `--remove`) calls `/api/helper/me`, `/poll` (a 25 s long poll), `/applications/{id}/form` and `/done` over HTTPS with `Authorization: Bearer`, the only routes besides health and sign-in without a session; a key reads only the jobs its computer took. It starts at sign-in through a LaunchAgent, the Windows Startup folder or `~/.config/autostart`, and replaces the 1.42 launchd job (`finish-helper.sh` and the container's `watch` are gone). Setup opens JAP once with `?finish-helper=<id>`, so that browser knows its computer; `POST /api/applications/{id}/finish-now` takes `helper_id`, and the panel opens the form on this computer, else the only connected one, else the one picked, and names it. Panel, alert email and reason no longer say Mac. Migration 0019 adds `finish_helper` and `application.finish_helper_id`; `GET /api/finish-helper` is removed |
 | 0.37.0 | 30 Nov 2026 | Finish now and the puzzle alert (PRD 1.42, A7, A8). The panel of a Finish yourself: puzzle job has **Finish now** instead of Copy the finish command: `POST /api/applications/{id}/finish-now` records the press, and the JAP helper on the Mac (`infra/scripts/finish.py --watch`, kept running by launchd through `infra/scripts/finish-helper.sh`; `make finish-helper`, `finish-helper-off`, `finish-helper-status`, `finish-watch`) holds one `python -m pipeline.apply.finish watch` open in the app container, takes each press once, and opens the filled form with a notification. `GET /api/finish-helper` tells the panel whether the helper is connected (a heartbeat file the watch touches); a press not taken in 15 minutes is dropped. `export` now carries the resume and letter themselves, and the confirmation screenshot goes back through the pipe, so finishing works with live on the VM (before, `make finish` expected `data-live/` on the Mac). New `notify-puzzle` function: an email when a job starts waiting on a puzzle and one reminder after `JAP_PUZZLE_REMIND_HOURS` (24). Migration 0018 adds four columns to `application` |

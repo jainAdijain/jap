@@ -36,6 +36,17 @@ class RunOut(BaseModel):
     extracting: int = 0
 
 
+class Reading(BaseModel):
+    """How far the AI reader has got with the job descriptions (R9)."""
+
+    reader: str = "agent"  # agent (the outside AI reader) or api (JAP's own model call)
+    to_read: int = 0  # still to be read: open, followed, in my roles when only those are read
+    read: int = 0  # read since the newest search started
+    skipped: int = 0  # unread but never given to the reader: outside my roles (R3)
+    active: bool = False  # the reader exported or imported a batch in the last 20 minutes
+    last_read_at: datetime | None = None  # its newest export or import
+
+
 class RunState(BaseModel):
     """The last run line (U6) and what is going now: the run in progress and the one queued
     behind it (T4 allows one of each)."""
@@ -43,3 +54,4 @@ class RunState(BaseModel):
     last: RunOut | None  # the newest finished run
     active: RunOut | None
     queued: RunOut | None
+    reading: Reading = Reading()
