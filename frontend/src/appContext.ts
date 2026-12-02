@@ -30,7 +30,7 @@ export function useApp(): Store {
 }
 
 export const searching = (s: RunState | undefined) =>
-  !!s && (!!s.active || !!s.queued || (s.last?.extracting ?? 0) > 0)
+  !!s && (!!s.active || !!s.queued || !!s.reading?.active)
 
 /** Something on Settings needs attention: a service is down, no backup today, a form check failed. */
 export function needsAttention(health: Health | null, healthError: string | null, ops: Ops | null): boolean {

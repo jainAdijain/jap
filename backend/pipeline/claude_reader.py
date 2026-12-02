@@ -41,6 +41,7 @@ import json
 import sys
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
@@ -173,6 +174,37 @@ def roles_only(profile: Profile | None, matcher: Any) -> bool:
     return all("role" in combo for combo in clean_rule(profile.match_rule))
 
 
+@dataclass
+class Unread:
+    heads: list[tuple[uuid.UUID, str]]  # every unread posting, oldest first
+    mine: set[uuid.UUID]  # those whose title is one of my target roles
+    only_mine: bool  # roles_only: the reader is given only mine
+    order: list[uuid.UUID]  # what the reader is given, in the order it is given out
+
+
+async def unread_order(session: AsyncSession, profile: Profile | None = None) -> Unread:
+    """The unread postings and the ones the reader is to read (R3), my roles first."""
+    if profile is None:
+        profile = await session.scalar(select(Profile))
+    matcher = role_matcher(profile.target_roles if profile else None)
+    heads = [
+        (pid, title)
+        for pid, title in (
+            await session.execute(
+                select(Posting.id, Posting.title_raw)
+                .where(*_unread())
+                .order_by(Posting.first_seen_at, Posting.id)
+            )
+        ).all()
+    ]
+    mine = {pid for pid, title in heads if matcher is not None and in_scope(title, matcher)}
+    order = [pid for pid, _ in heads if pid in mine]
+    only_mine = roles_only(profile, matcher)
+    if not only_mine:
+        order += [pid for pid, _ in heads if pid not in mine]
+    return Unread(heads, mine, only_mine, order)
+
+
 async def export(
     session: AsyncSession, limit: int = BATCH, shard: tuple[int, int] = (1, 1)
 ) -> dict[str, Any]:
@@ -185,19 +217,8 @@ async def export(
         await session.scalar(select(Run.id).where(Run.status.in_(("queued", "running"))).limit(1))
         is not None
     )
-    matcher = role_matcher(profile.target_roles if profile else None)
-    heads = (
-        await session.execute(
-            select(Posting.id, Posting.title_raw)
-            .where(*_unread())
-            .order_by(Posting.first_seen_at, Posting.id)
-        )
-    ).all()
-    mine = {pid for pid, title in heads if matcher is not None and in_scope(title, matcher)}
-    order = [pid for pid, _ in heads if pid in mine]
-    only_mine = roles_only(profile, matcher)
-    if not only_mine:
-        order += [pid for pid, _ in heads if pid not in mine]
+    unread = await unread_order(session, profile)
+    heads, mine, only_mine, order = unread.heads, unread.mine, unread.only_mine, unread.order
     to_read = len(order)
     order = [pid for pid in order if in_shard(pid, shard)]
     batch: list[dict[str, Any]] = []

@@ -189,3 +189,90 @@ async def test_only_my_roles_are_read_when_nothing_else_could_be_listed(
     async with get_sessionmaker()() as session:
         out = await claude_reader.export(session, limit=10)
     assert out["scope"] == "all" and len(out["postings"]) == 3  # a job could match by place
+
+
+def _door(sql: psycopg.Connection[Any], door: str, minutes_ago: int, **counts: int) -> None:
+    """One reader export or import as agent_doors.record() leaves it in log_event."""
+    sql.execute(
+        "INSERT INTO log_event (created_at, level, event, message, logger, fields) VALUES "
+        "(now() - make_interval(mins => %s), 'info', %s, '', 'pipeline.agent_doors', %s)",
+        (minutes_ago, f"agent.{door}", json.dumps({"job": "reader", **counts})),
+    )
+
+
+async def test_the_search_line_says_how_far_the_reader_has_got(
+    api: Any, sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R9: the line counts only what the reader will read (my roles, R3), as X of Y and a
+    percentage while it reads; jobs outside my roles are counted apart, never as reading."""
+    sql.execute("INSERT INTO profile (target_roles) VALUES ('{backend engineer}')")
+    titles = ["Commercial Policy Lead", "Account Executive", "Senior Backend Engineer",
+              "Backend Engineer, Payments", "Staff Backend Engineer"]  # fmt: skip
+    jobs = [
+        b.job(b.GREENHOUSE_JOB, id=8806482000 + i, title=t, offices=[])
+        for i, t in enumerate(titles)
+    ]
+    b.fake_boards(monkeypatch, {f"{GH}/discord/jobs": b.greenhouse(*jobs)})
+    await fetch_step(await _board())
+    sql.execute(
+        "INSERT INTO run (trigger, mode, status, started_at, ended_at, created_at) VALUES "
+        "('scheduled', 'find_only', 'succeeded', now() - interval '1 hour', "
+        "now() - interval '50 minutes', now() - interval '1 hour')"
+    )
+    _door(sql, "import", 120, saved=4)  # yesterday's batch: before this search, not counted
+
+    state = (await api.get("/api/runs/state")).json()
+    reading = state["reading"]
+    assert (reading["reader"], reading["to_read"], reading["read"]) == ("agent", 3, 0)
+    assert (reading["skipped"], reading["active"]) == (2, False)
+    assert state["last"]["extracting"] == 3  # not 5: the UI stops polling once these are read
+
+    # The reader reads one of the three, and has just exported its next batch.
+    async with get_sessionmaker()() as session:
+        out = await claude_reader.export(session, limit=1)
+        [p] = out["postings"]
+        given = {**READ, "work_mode": "unknown", "remote_regions": []}
+        read = {k: given[k] for k in p["keys"]}
+        fields = {p["posting_id"]: {**read, "description_hash": p["description_hash"]}}
+        [line, _] = await claude_reader.import_fields(session, fields)
+    assert line.endswith(": saved")
+    _door(sql, "import", 1, items=2, saved=2, merged=1)  # one posting read, one pair merged
+    _door(sql, "export", 0, postings=1)
+    reading = (await api.get("/api/runs/state")).json()["reading"]
+    assert (reading["to_read"], reading["read"], reading["active"]) == (2, 1, True)
+
+    # Quiet for longer than a session may take: waiting, not reading.
+    sql.execute("UPDATE log_event SET created_at = created_at - interval '30 minutes'")
+    reading = (await api.get("/api/runs/state")).json()["reading"]
+    assert (reading["to_read"], reading["active"]) == (2, False)
+
+
+def test_next_search_is_today_until_it_has_run_then_tomorrow() -> None:
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+
+    from api.runs import next_daily
+
+    tz = ZoneInfo("Asia/Kolkata")
+    morning = datetime(2026, 12, 2, 5, 0, tzinfo=tz)
+    six = time(6, 0)
+    assert next_daily(morning, six, None) == datetime(2026, 12, 2, 6, 0, tzinfo=tz)
+    evening = datetime(2026, 12, 2, 19, 0, tzinfo=tz)
+    assert next_daily(evening, six, None) == datetime(2026, 12, 3, 6, 0, tzinfo=tz)
+    ran = datetime(2026, 12, 2, 6, 1, tzinfo=tz)  # fired a minute late, at 6:01
+    assert next_daily(datetime(2026, 12, 2, 6, 0, 30, tzinfo=tz), six, ran).day == 3
+
+
+async def test_the_search_line_counts_my_job_hunt(api: Any, sql: psycopg.Connection[Any]) -> None:
+    """R9 from 1.45: the line says what matters to me, not how the search works inside."""
+    sql.execute(
+        "INSERT INTO profile (daily_cap, daily_run, daily_run_at) VALUES (10, true, '06:00')"
+    )
+    today = (await api.get("/api/runs/state")).json()["today"]
+    assert {k: today[k] for k in today if k != "next_search_at"} == {
+        "new_for_you": 0, "ready": 0, "needs_input": 0, "applied_today": 0, "applied_week": 0,
+        "daily_cap": 10,
+    }  # fmt: skip
+    assert today["next_search_at"] is not None
+    sql.execute("UPDATE profile SET daily_run = false")
+    assert (await api.get("/api/runs/state")).json()["today"]["next_search_at"] is None
