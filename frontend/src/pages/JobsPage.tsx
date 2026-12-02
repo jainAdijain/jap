@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { go } from '../nav'
 import {
@@ -11,6 +11,7 @@ import {
   type ListingRow,
   type ListingStatus,
   type Reading,
+  type Today,
   type SkillsMatch,
   type Run,
   type SortKey,
@@ -112,20 +113,14 @@ function useSeen() {
   return { unseen, mark }
 }
 
-function runCounts(run: Run, boldNew = false): ReactNode {
+/** The last search in JAP's own terms (companies, jobs found, duplicates), for the tooltip. */
+function runCounts(run: Run): string {
   const c = run.counts
-  const fresh = `${c.new_listings ?? c.new ?? 0} new`
-  const parts = [plural(c.boards ?? 0, 'company', 'companies'), `${plural(c.fetched ?? 0, 'job')} found`]
-  const after: string[] = []
-  if (c.reopened) after.push(`${c.reopened} reopened`)
-  if (c.merged) after.push(`${c.merged} merged as ${c.merged === 1 ? 'a duplicate' : 'duplicates'}`)
-  if (run.mode === 'find_and_apply') after.push(`${c.apply_queued ?? 0} to apply`)
-  return (
-    <>
-      {parts.join(', ')}, {boldNew ? <b>{fresh}</b> : fresh}
-      {after.map((a) => `, ${a}`).join('')}
-    </>
-  )
+  const parts = [plural(c.boards ?? 0, 'company', 'companies'), `${plural(c.fetched ?? 0, 'job')} found`, `${c.new_listings ?? c.new ?? 0} new`]
+  if (c.reopened) parts.push(`${c.reopened} reopened`)
+  if (c.merged) parts.push(`${c.merged} merged as ${c.merged === 1 ? 'a duplicate' : 'duplicates'}`)
+  if (run.mode === 'find_and_apply') parts.push(`${c.apply_queued ?? 0} to apply`)
+  return parts.join(', ')
 }
 
 /** When Jobs was last left: a search that ended after it stays green until Jobs is opened again. */
@@ -142,45 +137,45 @@ function useLeftAt() {
   return leftAt
 }
 
-/** How far the AI reader has got (R9): only the descriptions it will read, as X of Y and a
- * percentage while it reads, and how many wait for it when it doesn't. Unread jobs outside
- * my roles are never read (R3), so they are named in the tooltip, not counted here. */
-function ReadingLine({ reading, fallback }: { reading?: Reading; fallback: number }) {
-  if (!reading) return fallback > 0 ? <span>· Reading {plural(fallback, 'job description')}…</span> : null
-  const { to_read: left, read, skipped, active } = reading
-  const outside = skipped > 0 ? `${plural(skipped, 'unread job')} outside your target roles ${skipped === 1 ? 'is' : 'are'} not read.` : ''
-  if (reading.reader === 'api') return left > 0 ? <span>· Reading {plural(left, 'job description')}…</span> : null
-  const total = read + left
-  if (active && left > 0) {
-    const pct = Math.floor((read / total) * 100)
-    return (
-      <span className="reading" data-testid="reading" title={outside || undefined}>
-        · Reading job descriptions: {read} of {total}, {pct}%
-        <progress className="readbar" max={total} value={read} aria-label={`${pct}% of job descriptions read`} />
-      </span>
-    )
-  }
-  const tip = [
-    reading.last_read_at ? `The AI reader last read ${ago(reading.last_read_at)}; it reads after the daily search.` : 'The AI reader reads after the daily search.',
-    outside,
-  ]
+/** The reader's progress (R9), shown only while it reads: only the descriptions it will
+ * read (my roles, R3), as X of Y and a percentage with a bar. */
+function ReadingLine({ reading }: { reading?: Reading }) {
+  if (!reading || !reading.active || reading.to_read <= 0) return null
+  if (reading.reader === 'api') return <span>· Reading {plural(reading.to_read, 'job description')}…</span>
+  const total = reading.read + reading.to_read
+  const pct = Math.floor((reading.read / total) * 100)
+  return (
+    <span className="reading" data-testid="reading">
+      · Reading job descriptions: {reading.read} of {total}, {pct}%
+      <progress className="readbar" max={total} value={reading.read} aria-label={`${pct}% of job descriptions read`} />
+    </span>
+  )
+}
+
+/** "6:00 AM", or "tomorrow 6:00 AM" when it is not today, in the browser's time. */
+function nextSearch(iso: string): string {
+  const at = new Date(iso)
+  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return at.toDateString() === new Date().toDateString() ? time : `tomorrow ${time}`
+}
+
+/** The line about my job hunt (U6, R9 from 1.45): new jobs for me today, what waits on me,
+ * what was sent against the daily cap, and when JAP looks again. */
+function TodayLine({ today, boldNew }: { today: Today; boldNew: boolean }) {
+  const fresh = `${plural(today.new_for_you, 'new job')} for you`
+  const waiting = today.ready + today.needs_input
+  const waitTip = [today.ready ? `${today.ready} ready for review` : '', today.needs_input ? `${today.needs_input} need an answer from you` : '']
     .filter(Boolean)
-    .join(' ')
-  if (left > 0) {
-    return (
-      <span data-testid="reading" title={tip}>
-        · {plural(left, 'job description')} waiting for the AI reader
-      </span>
-    )
-  }
-  if (read > 0) {
-    return (
-      <span data-testid="reading" title={tip}>
-        · All {plural(read, 'job description')} read
-      </span>
-    )
-  }
-  return null
+    .join(', ')
+  return (
+    <span data-testid="today">
+      Today: {boldNew && today.new_for_you > 0 ? <b>{fresh}</b> : fresh}
+      {' · '}
+      <span title={waitTip || undefined}>{waiting} waiting on you</span>
+      {' · '}Applied {today.applied_today} of {today.daily_cap} today, {today.applied_week} this week
+      {today.next_search_at && <> · Next search {nextSearch(today.next_search_at)}</>}
+    </span>
+  )
 }
 
 const MIN_SEARCHING_MS = 3000 // a quick search still shows as searching long enough to be seen
@@ -215,6 +210,13 @@ function LastSearch({ onShowNew }: { onShowNew: () => void }) {
           : fresh && (last.ended_at ?? last.created_at) > leftAt
             ? 'new'
             : 'idle'
+  // How the last search went inside JAP, for whoever is curious: in the tooltip (R9 from 1.45).
+  const details =
+    last && last.status !== 'failed'
+      ? `Last search ${ago(last.ended_at ?? last.created_at)} (${STARTED_BY[last.trigger].toLowerCase() === 'you' ? 'by you' : STARTED_BY[last.trigger].toLowerCase()}${
+          last.scope.roles?.length ? `, ${last.scope.roles.join(', ')} only` : ''
+        }): ${runCounts(last)}`
+      : undefined
   const retry = async () => {
     try {
       await api.startRun({ mode: last?.mode ?? 'find_only', roles: last?.scope.roles?.length ? last.scope.roles : undefined })
@@ -225,29 +227,24 @@ function LastSearch({ onShowNew }: { onShowNew: () => void }) {
   }
   return (
     <div className="lastrun" role="status" data-testid="last-run">
-      <span className={`runpill ${tone}`} data-tone={tone}>
+      <span className={`runpill ${tone}`} data-tone={tone} title={details}>
         {tone === 'busy' && <i className="dot" aria-hidden="true" />}
         {shown ? (
           <span>
             {runs?.queued && !runs.active ? 'Waiting to search' : 'Searching'} {shown.scope.roles?.length ? `for ${shown.scope.roles.join(', ')}` : 'every company you follow'}…
           </span>
-        ) : last ? (
-          last.status === 'failed' ? (
-            <span>
-              Last search {ago(last.ended_at ?? last.created_at)} failed: {last.error ?? 'unknown error'}
-            </span>
-          ) : (
-            <span>
-              Last search {ago(last.ended_at ?? last.created_at)} ({STARTED_BY[last.trigger].toLowerCase() === 'you' ? 'by you' : STARTED_BY[last.trigger].toLowerCase()}
-              {last.scope.roles?.length ? `, ${last.scope.roles.join(', ')} only` : ''}): {runCounts(last, tone === 'new')}
-            </span>
-          )
+        ) : last?.status === 'failed' ? (
+          <span>
+            Last search {ago(last.ended_at ?? last.created_at)} failed: {last.error ?? 'unknown error'}
+          </span>
+        ) : runs?.today ? (
+          <TodayLine today={runs.today} boldNew={tone === 'new'} />
         ) : runs ? (
           <span>No search yet. Press Find new jobs.</span>
         ) : (
           <span>Loading…</span>
         )}
-        <ReadingLine reading={runs?.reading} fallback={(shown ?? last)?.extracting ?? 0} />
+        <ReadingLine reading={runs?.reading} />
         {!shown && !!last?.counts.boards_failed && (
           <span title={last.counts.board_errors?.join('\n')}>· {plural(last.counts.boards_failed, 'company', 'companies')} could not be read</span>
         )}

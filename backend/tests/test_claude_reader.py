@@ -245,3 +245,34 @@ async def test_the_search_line_says_how_far_the_reader_has_got(
     sql.execute("UPDATE log_event SET created_at = created_at - interval '30 minutes'")
     reading = (await api.get("/api/runs/state")).json()["reading"]
     assert (reading["to_read"], reading["active"]) == (2, False)
+
+
+def test_next_search_is_today_until_it_has_run_then_tomorrow() -> None:
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+
+    from api.runs import next_daily
+
+    tz = ZoneInfo("Asia/Kolkata")
+    morning = datetime(2026, 12, 2, 5, 0, tzinfo=tz)
+    six = time(6, 0)
+    assert next_daily(morning, six, None) == datetime(2026, 12, 2, 6, 0, tzinfo=tz)
+    evening = datetime(2026, 12, 2, 19, 0, tzinfo=tz)
+    assert next_daily(evening, six, None) == datetime(2026, 12, 3, 6, 0, tzinfo=tz)
+    ran = datetime(2026, 12, 2, 6, 1, tzinfo=tz)  # fired a minute late, at 6:01
+    assert next_daily(datetime(2026, 12, 2, 6, 0, 30, tzinfo=tz), six, ran).day == 3
+
+
+async def test_the_search_line_counts_my_job_hunt(api: Any, sql: psycopg.Connection[Any]) -> None:
+    """R9 from 1.45: the line says what matters to me, not how the search works inside."""
+    sql.execute(
+        "INSERT INTO profile (daily_cap, daily_run, daily_run_at) VALUES (10, true, '06:00')"
+    )
+    today = (await api.get("/api/runs/state")).json()["today"]
+    assert {k: today[k] for k in today if k != "next_search_at"} == {
+        "new_for_you": 0, "ready": 0, "needs_input": 0, "applied_today": 0, "applied_week": 0,
+        "daily_cap": 10,
+    }  # fmt: skip
+    assert today["next_search_at"] is not None
+    sql.execute("UPDATE profile SET daily_run = false")
+    assert (await api.get("/api/runs/state")).json()["today"]["next_search_at"] is None

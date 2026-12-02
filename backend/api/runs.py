@@ -1,20 +1,22 @@
 """Runs (T3 to T5, U6): the Run dialog, the last run line and the run log."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
 from sqlalchemy import Integer, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.errors import ApiError
+from api.listings import listed
 from config import get_settings
-from database.models import LogEvent, Posting, Run, WatchedBoard
+from database.models import Application, Listing, LogEvent, Posting, Profile, Run, WatchedBoard
 from database.session import Session
 from functions.events import send
 from pipeline.claude_reader import unread_order
 from pipeline.runs import queue_run
-from schemas.run import Reading, RunIn, RunOut, RunState
+from schemas.run import Reading, RunIn, RunOut, RunState, Today
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -85,6 +87,58 @@ async def to_read(session: AsyncSession) -> int:
     return (await reading(session, None)).to_read
 
 
+def next_daily(now: datetime, at: time, last: datetime | None) -> datetime:
+    """When the Daily run fires next (T5): today at its time unless that has passed or it
+    already ran today, else tomorrow. now is in JAP_TZ."""
+    when = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
+    if when <= now or (last is not None and last.astimezone(now.tzinfo) >= when):
+        when += timedelta(days=1)
+    return when
+
+
+async def today(session: AsyncSession) -> Today:
+    """The numbers about my job hunt the search line shows (R9 from 1.45): new jobs for me,
+    what waits on me, what was sent against the daily cap, and when JAP looks again."""
+    tz = ZoneInfo(get_settings().jap_tz)
+    now = datetime.now(tz)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    profile = await session.scalar(select(Profile))
+    new_for_you = await session.scalar(
+        select(func.count())
+        .select_from(Listing)
+        .where(*listed(), Listing.status != "closed", Listing.created_at >= midnight)
+    )
+    waiting = dict(
+        (
+            await session.execute(
+                select(Listing.status, func.count())
+                .where(*listed(), Listing.status.in_(("ready_for_review", "needs_input")))
+                .group_by(Listing.status)
+            )
+        ).all()
+    )
+
+    async def applied(since: datetime) -> int:
+        n = await session.scalar(
+            select(func.count())
+            .select_from(Application)
+            .where(Application.status == "applied", Application.submitted_at >= since)
+        )
+        return int(n or 0)
+
+    return Today(
+        new_for_you=int(new_for_you or 0),
+        ready=int(waiting.get("ready_for_review", 0)),
+        needs_input=int(waiting.get("needs_input", 0)),
+        applied_today=await applied(midnight),
+        applied_week=await applied(midnight - timedelta(days=6)),
+        daily_cap=profile.daily_cap if profile else 20,
+        next_search_at=next_daily(now, profile.daily_run_at, profile.daily_run_last_at)
+        if profile is not None and profile.daily_run
+        else None,
+    )
+
+
 def _aware(at: datetime) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
@@ -153,6 +207,7 @@ async def state(session: Session) -> RunState:
         active=to_out(active, pending) if active else None,
         queued=to_out(queued) if queued else None,
         reading=progress,
+        today=await today(session),
     )
 
 

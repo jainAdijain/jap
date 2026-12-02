@@ -166,7 +166,17 @@ export type Reading = {
   active: boolean
   last_read_at: string | null
 }
-export type RunState = { last: Run | null; active: Run | null; queued: Run | null; reading?: Reading }
+/** The search line's numbers about my job hunt (R9 from 1.45). */
+export type Today = {
+  new_for_you: number
+  ready: number
+  needs_input: number
+  applied_today: number
+  applied_week: number
+  daily_cap: number
+  next_search_at: string | null
+}
+export type RunState = { last: Run | null; active: Run | null; queued: Run | null; reading?: Reading; today?: Today }
 export type RunRequest = { mode: 'find_only' | 'find_and_apply'; roles?: string[] }
 export type Switches = {
   apply_mode?: Profile['apply_mode']

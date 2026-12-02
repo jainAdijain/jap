@@ -47,6 +47,18 @@ class Reading(BaseModel):
     last_read_at: datetime | None = None  # its newest export or import
 
 
+class Today(BaseModel):
+    """The search line's numbers about my job hunt (U6, R9 from 1.45)."""
+
+    new_for_you: int = 0  # listed jobs (my roles and places, F3) first found today
+    ready: int = 0  # Ready for review
+    needs_input: int = 0  # Needs input
+    applied_today: int = 0
+    applied_week: int = 0  # the last 7 days, today included
+    daily_cap: int = 20
+    next_search_at: datetime | None = None  # the next Daily run; None when it is off
+
+
 class RunState(BaseModel):
     """The last run line (U6) and what is going now: the run in progress and the one queued
     behind it (T4 allows one of each)."""
@@ -55,3 +67,4 @@ class RunState(BaseModel):
     active: RunOut | None
     queued: RunOut | None
     reading: Reading = Reading()
+    today: Today = Today()
