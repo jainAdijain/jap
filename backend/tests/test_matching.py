@@ -22,9 +22,12 @@ from pipeline.matching import (
     DEFAULT_RULE,
     WORLDWIDE,
     Criteria,
+    ai_skills,
     clean_rule,
+    is_ai_role,
     place_pattern,
     refilter_from_profile,
+    region_pattern,
     role_pattern,
     title_word_pattern,
 )
@@ -434,3 +437,63 @@ async def test_list_sort_and_filters(api: httpx.AsyncClient) -> None:
     assert len(await _titles(api, status="active")) == len(DEFAULT)  # nothing sent or hidden
     summary = (await api.get("/api/listings/summary")).json()
     assert summary["locations"] and all(isinstance(p, str) for p in summary["locations"])
+
+
+def test_ai_roles_and_region_cities() -> None:
+    """F7 and F8: which target roles are AI roles, and a remote city counts for its region."""
+    assert is_ai_role("AI Engineer") and is_ai_role("Agent Systems")
+    assert is_ai_role("Software Engineer - AI Tooling") and is_ai_role("Gen/AI Engineer")
+    assert is_ai_role("MLOps Engineer") and is_ai_role("RAG Engineer")
+    assert not is_ai_role("Software Engineer") and not is_ai_role("Email Deliverability Lead")
+    india = region_pattern("India")
+    assert india and re.search(india, "bangalore - remote") and re.search(india, "remote, india")
+    assert re.search(india, "pune (remote)") and not re.search(india, "remote - us")
+    apac = region_pattern("APAC")
+    assert apac and re.search(apac, "remote - apac") and not re.search(apac, "bangalore")
+    mine = Criteria(must_have_skills=("python", "llms"), nice_to_have_skills=("rag", "git"))
+    assert ai_skills(mine) == ["llms", "rag"]
+    assert "claude" in ai_skills(Criteria(must_have_skills=("python",)))
+
+
+async def test_plain_role_counts_only_for_an_ai_job(
+    api: httpx.AsyncClient, sql: psycopg.Connection[Any]
+) -> None:
+    """F7: with an AI role among my targets, Backend Engineer counts only for an AI job."""
+    await demo.load()
+    backend = {t for t in BOTH | DEFAULT if "Backend Engineer" in t}
+    # No AI role targeted: the plain role lists every backend job, as before.
+    await _save(api, target_roles=["Backend Engineer"], match_rule=[["role"]])
+    assert backend <= await _titles(api)
+    # An AI role targeted: no demo backend job names AI or asks for an AI skill.
+    await _save(api, target_roles=["AI Engineer", "Backend Engineer"], match_rule=[["role"]])
+    assert not backend & await _titles(api)
+    # One asks for LLMs: it counts, under Backend Engineer.
+    sql.execute(
+        "UPDATE listing SET skills = skills || '{llms}' WHERE title_display = 'Backend Engineer'"
+    )
+    await _save(api, target_roles=["AI Engineer", "Backend Engineer"], match_rule=[["role"]])
+    titles = await _titles(api)
+    assert "Backend Engineer" in titles and "Junior Backend Engineer" not in titles
+    # A title that names AI counts without any skill.
+    sql.execute(
+        "UPDATE listing SET title_display = 'Junior Backend Engineer, AI Platform',"
+        " canonical_role = 'junior backend engineer ai platform'"
+        " WHERE title_display = 'Junior Backend Engineer'"
+    )
+    await _save(api, target_roles=["AI Engineer", "Backend Engineer"], match_rule=[["role"]])
+    assert "Junior Backend Engineer, AI Platform" in await _titles(api)
+
+
+async def test_remote_city_counts_for_its_region(
+    api: httpx.AsyncClient, sql: psycopg.Connection[Any]
+) -> None:
+    """F8: "Bangalore - Remote" is remote India, even when the reader called it hybrid."""
+    await demo.load()
+    sql.execute(
+        "UPDATE listing SET locations = '{Bangalore - Remote}', work_mode = 'hybrid',"
+        " remote_regions = '{}' WHERE title_display = 'Platform Engineer'"
+    )
+    await _save(api, locations=["Jaipur"], remote_regions=["India"], match_rule=[["location"]])
+    titles = await _titles(api)
+    assert "Platform Engineer" in titles
+    assert "Backend Engineer Intern" not in titles  # an office job in Bangalore
