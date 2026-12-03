@@ -16,9 +16,14 @@ applies only at or above a bar (F6, pipeline/apply/flow.py).
 Conditions:
 - Role: the canonical role contains one of my target roles as whole words, after the same
   cleaning as dedup (Sr to Senior, locations dropped); engineer and developer count alike.
+  When I target AI roles (any target role names AI, ML, LLM, agents and the like), a plain
+  role with no AI word in it, such as Software Engineer, counts only for an AI job: its
+  title names AI, or it asks for one of my AI skills (PRD 1.46, F7). A job not read yet
+  states no skills, so it waits for the reader before it can count that way.
 - Location: a job location names one of my locations, or the job is remote and allows one
   of my Remote regions, or it is Remote - Worldwide (always counts), or I chose All remote
-  jobs (remote_any).
+  jobs (remote_any). A remote job in a city of a region counts for that region:
+  "Bangalore - Remote" is remote India (F8).
 """
 
 import re
@@ -43,6 +48,34 @@ PLACE_SYNONYMS = [
     {"uk", "united kingdom", "great britain"}, {"nyc", "new york"},
     {"sf", "san francisco"}, {"uae", "united arab emirates"},
 ]  # fmt: skip
+# Cities that stand for their region when a remote job names the city, not the region (F8):
+# "Bangalore - Remote" is remote India. Only used for Remote regions, never for Locations.
+REGION_CITIES = {
+    "india": {
+        "bangalore", "bengaluru", "mumbai", "bombay", "delhi", "new delhi", "ncr",
+        "gurgaon", "gurugram", "noida", "hyderabad", "pune", "chennai", "madras", "kolkata",
+        "calcutta", "ahmedabad", "jaipur", "kochi", "cochin", "thiruvananthapuram",
+        "trivandrum", "coimbatore", "chandigarh", "indore", "mysore", "mysuru", "nagpur",
+        "lucknow", "bhubaneswar", "vadodara", "surat", "visakhapatnam",
+    },
+}  # fmt: skip
+# AI roles and AI jobs (F7). A target role with one of these words is an AI role; a plain
+# role (no such word) counts only for a job whose title has one or that asks for an AI skill.
+AI_WORDS = (
+    "ai", "a.i.", "ml", "llm", "llms", "genai", "gen ai", "gen/ai", "generative",
+    "agent", "agents", "agentic", "rag", "mlops", "llmops", "machine learning",
+    "deep learning", "nlp", "computer vision", "inference",
+)  # fmt: skip
+# Skills that make a job an AI job (F7), as canonical skill names. Mine are used when I
+# have any; this whole list when I have none.
+AI_SKILLS = (
+    "llm", "llms", "claude", "claude-code", "openai", "gpt", "chatgpt", "gemini", "rag",
+    "llmops", "mlops", "langchain", "langgraph", "llamaindex", "crewai", "autogen",
+    "agentic", "agents", "ai agents", "generative ai", "genai", "machine learning",
+    "deep learning", "nlp", "pytorch", "tensorflow", "hugging face", "transformers",
+    "prompt engineering", "embeddings", "vector databases", "codex", "devin", "cursor",
+    "fine-tuning", "mcp",
+)  # fmt: skip
 # Words that say "remote" rather than name a place; my Remote regions decide those jobs.
 REMOTE_WORDS = {"remote", "anywhere", "worldwide", "global", "wfh", "work from home"}
 WORLDWIDE = r"(^|[^a-z0-9])(worldwide|anywhere|global)([^a-z0-9]|$)"
@@ -112,6 +145,9 @@ def _whole(alternatives: Iterable[str]) -> str:
     return rf"(^|[^a-z0-9])({'|'.join(alts)})([^a-z0-9]|$)"
 
 
+AI_TITLE = _whole(AI_WORDS)  # a title or role that names AI (F7)
+
+
 def role_pattern(role: str) -> str | None:
     """Senior Backend Engineer -> a pattern matching 'senior backend (engineer|developer)'."""
     words = (canonical_role(role) or role.lower()).split()
@@ -147,6 +183,28 @@ def title_word_pattern(word: str) -> str | None:
     return _whole([word]) if word else None
 
 
+def region_pattern(region: str) -> str | None:
+    """A Remote region as a pattern: India also matches its cities (F8), so a remote job
+    at "Bangalore - Remote" counts as remote India."""
+    base = place_pattern(region)
+    if base is None:
+        return None
+    name = " ".join(region.lower().split())
+    cities = REGION_CITIES.get(name)
+    return _whole(cities | {name}) if cities else base
+
+
+def is_ai_role(role: str) -> bool:
+    """AI Engineer, Agent Systems, Software Engineer - AI Tooling: yes. Software Engineer: no."""
+    return bool(re.search(AI_TITLE, role.lower()))
+
+
+def ai_skills(c: "Criteria") -> list[str]:
+    """My AI skills (F7), or every AI skill when I have none."""
+    mine = [s for s in (*c.must_have_skills, *c.nice_to_have_skills) if s in AI_SKILLS]
+    return list(dict.fromkeys(mine)) or list(AI_SKILLS)
+
+
 def _rule_sql(rule: Sequence[Sequence[str]]) -> str:
     alias = {"role": "f.r", "location": "f.g"}
     return " OR ".join("(" + " AND ".join(alias[c] for c in combo) + ")" for combo in rule)
@@ -161,7 +219,7 @@ def matches_sql(c: Criteria) -> tuple[str, dict[str, Any]]:
         "must": list(c.must_have_skills),
         "nice": [s for s in c.nice_to_have_skills if s not in c.must_have_skills],
         "loc_patterns": [p for loc in c.locations if (p := place_pattern(loc))],
-        "region_patterns": [p for r in c.remote_regions if (p := place_pattern(r))],
+        "region_patterns": [p for r in c.remote_regions if (p := region_pattern(r))],
         "worldwide": WORLDWIDE,
         "remote_any": c.remote_any,
         "modes": list(c.work_modes),
@@ -169,15 +227,27 @@ def matches_sql(c: Criteria) -> tuple[str, dict[str, Any]]:
         "ex_canon": [clean_company(n) for n in c.excluded_companies],
         "title_patterns": [p for w in c.excluded_title_words if (p := title_word_pattern(w))],
     }
-    whens = []
+    # F7: when I target any AI role, a plain role counts only for an AI job.
+    gate = any(is_ai_role(r) for r, _ in roles)
+    params["ai_title"], params["ai_skills"] = AI_TITLE, ai_skills(c)
+    ai_job = (
+        "(lower(l.title_display) ~ :ai_title OR l.canonical_role ~ :ai_title"
+        " OR l.skills && CAST(:ai_skills AS text[]))"
+    )
+    whens, conds = [], []
     for i, (role, pattern) in enumerate(roles):
         params[f"rp{i}"], params[f"rn{i}"] = pattern, role
-        whens.append(f"WHEN l.canonical_role ~ :rp{i} THEN CAST(:rn{i} AS text)")
+        cond = f"l.canonical_role ~ :rp{i}"
+        if gate and not is_ai_role(role):
+            cond = f"({cond} AND {ai_job})"
+        conds.append(cond)
+        whens.append(f"WHEN {cond} THEN CAST(:rn{i} AS text)")
     role_case = f"CASE {' '.join(whens)} END" if whens else "CAST(NULL AS text)"
+    role_ok = f"COALESCE({' OR '.join(conds)}, false)" if conds else "false"
     sql = f"""
     WITH f AS (
       SELECT l.id,
-        COALESCE(l.canonical_role ~ ANY(CAST(:role_patterns AS text[])), false) AS r,
+        {role_ok} AS r,
         ARRAY(SELECT s FROM unnest(CAST(:must AS text[])) WITH ORDINALITY u(s, o)
               WHERE s = ANY(l.skills) ORDER BY o) AS req,
         ARRAY(SELECT s FROM unnest(CAST(:nice AS text[])) WITH ORDINALITY u(s, o)

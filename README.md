@@ -168,6 +168,16 @@ remote jobs are one of three choices: none, only those open to your countries, o
 mode must be one you ticked (a job that doesn't say is listed with Work mode "Not stated"),
 and excluded companies and title words are dropped.
 
+Two refinements (PRD 1.46). **AI roles first (F7):** when any of your target roles names AI
+(AI, ML, LLM, GenAI, agent, agentic, RAG, MLOps and the like), a plain target role with no
+such word, such as Software Engineer, counts only for an AI job: its title names AI, or it
+asks for one of your AI skills (your skills that are in `AI_SKILLS`, or that whole list when
+you have none). A job the reader has not read yet states no skills, so a plain-titled one
+waits for the reader. With no AI role targeted, plain roles work as before. **A remote city
+is its country (F8):** for Remote regions, India also matches its cities, so "Bangalore -
+Remote" or "Pune (Remote)" is remote India even when the job is marked hybrid; an office job
+in those cities still needs the city under Locations.
+
 The filter is one SQL query over the stored listings (`backend/pipeline/matching.py`), so
 saving Job preferences updates the list in well under a second without fetching anything,
 and the save bar shows how many jobs your unsaved changes would fit. Each row's "Fits" line shows
@@ -1028,6 +1038,7 @@ data/               gitignored: resumes, screenshots, cover letters, backups
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.41.0 | 3 Dec 2026 | AI jobs first and remote India by city (PRD 1.46, F7 and F8). With an AI role among your target roles, a plain role such as Software Engineer lists only jobs whose title names AI or that ask for one of your AI skills (`matching.AI_WORDS`, `AI_SKILLS`, `is_ai_role`, `ai_skills`). A remote job that names an Indian city ("Bangalore - Remote") counts for the Remote region India (`REGION_CITIES`, `region_pattern`). Profile and filters are unchanged; saving Job preferences or the next search applies it |
 | 0.40.0 | 2 Dec 2026 | The search line is about your job hunt (PRD 1.45, R9): "Today: N new jobs for you · N waiting on you · Applied N of cap today, N this week · Next search 6:00 AM", with the search's own counts (companies, jobs found, new, reopened, merged) in its tooltip. The AI reader's progress shows only while it reads and counts only what it will read (your roles, R3): "Reading job descriptions: X of Y, P%" with a bar. `GET /api/runs/state` adds `today` and `reading`; `read` sums the reader's `agent.import` rows since the newest search started, and it counts as active for 20 minutes after an export or import. Runs' `extracting` is now `to_read`, and the page polls on `reading.active`, so it no longer refreshes all day for jobs that will never be read. `claude_reader.unread_order()` is shared by the export and the line |
 | 0.38.1 | 1 Dec 2026 | Security codes (PRD A5): the JAP mailbox is shared with public JAP, whose testers forward their Greenhouse codes to plus addresses of it (`jap+<token>@…`). An email whose `Delivered-To`, `X-Forwarded-To`, `X-Original-To`, `Envelope-To`, `To` or `Cc` names a plus address of this mailbox is now skipped, however new it is, so JAP never types a tester's code into its own form. Codes forwarded to the bare address work as before |
 | 0.38.0 | 30 Nov 2026 | Finish now on any computer (PRD 1.43, A7). Each computer that finishes puzzle jobs, on macOS, Windows or Linux, is added in Settings, **Computers that finish puzzle jobs** (`GET`/`POST`/`DELETE /api/finish-helpers`): JAP makes it a key (`jap_fh_…`, shown once, only its SHA-256 kept). The helper (`infra/scripts/finish.py --setup URL KEY`, then `--run`, `--status`, `--remove`) calls `/api/helper/me`, `/poll` (a 25 s long poll), `/applications/{id}/form` and `/done` over HTTPS with `Authorization: Bearer`, the only routes besides health and sign-in without a session; a key reads only the jobs its computer took. It starts at sign-in through a LaunchAgent, the Windows Startup folder or `~/.config/autostart`, and replaces the 1.42 launchd job (`finish-helper.sh` and the container's `watch` are gone). Setup opens JAP once with `?finish-helper=<id>`, so that browser knows its computer; `POST /api/applications/{id}/finish-now` takes `helper_id`, and the panel opens the form on this computer, else the only connected one, else the one picked, and names it. Panel, alert email and reason no longer say Mac. Migration 0019 adds `finish_helper` and `application.finish_helper_id`; `GET /api/finish-helper` is removed |
